@@ -76,13 +76,24 @@ def mac_install(name, script, env):
         "RunAtLoad": True, "KeepAlive": True, "ThrottleInterval": 30,
         "StandardOutPath": str(log), "StandardErrorPath": str(log),
     }))
-    run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)])
+    # unloading the old agent finishes in the background; loading too early fails with error 5
+    for attempt in range(20):
+        r = run(["launchctl", "bootstrap", f"gui/{os.getuid()}", str(plist)], check=False)
+        if r.returncode == 0:
+            break
+        time.sleep(0.5)
+    else:
+        sys.exit(f"failed: launchctl bootstrap {plist}\n{(r.stderr or r.stdout).strip()}")
     return f"launchd agent {label} (log: {log})"
 
 
 def mac_uninstall(name, quiet=False):
     label, plist = mac_paths(name)
     run(["launchctl", "bootout", f"gui/{os.getuid()}/{label}"], check=False)
+    for _ in range(20):   # wait until it's really gone
+        if run(["launchctl", "print", f"gui/{os.getuid()}/{label}"], check=False).returncode:
+            break
+        time.sleep(0.5)
     if plist.exists():
         plist.unlink()
     elif not quiet:

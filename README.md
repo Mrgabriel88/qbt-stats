@@ -30,6 +30,33 @@ It is one Python file plus one HTML page. It needs no dependencies beyond Python
 
 ## Install
 
+There are three ways to install it: let Claude Code do it, use the installer yourself, or run it in Docker.
+
+### With Claude Code
+
+This repository is also a [Claude Code](https://claude.com/claude-code) plugin. Claude checks that qBittorrent's Web UI is reachable, runs the installer, and can update, uninstall or troubleshoot it later.
+
+In Claude Code, run this command:
+
+```
+/plugin install qbt-stats --marketplace Mrgabriel88/qbt-stats
+```
+
+On Claude Code versions before 2.1.275, use these two steps instead:
+
+```
+/plugin marketplace add Mrgabriel88/qbt-stats
+/plugin install qbt-stats@qbt-stats
+```
+
+Then ask: **"Install qbt-stats"**. Later you can say things like *"update qbt-stats"*, *"set up qbt-stats in Docker"* or *"my iPad can't open the qbt-stats dashboard"*.
+
+In the Claude desktop app, the same works in the **Code** tab.
+
+Claude never asks for your qBittorrent password. If the Web UI needs a login, Claude gives you the installer command to run in your own terminal, where the password is entered hidden.
+
+### With the installer
+
 ```bash
 git clone https://github.com/Mrgabriel88/qbt-stats.git
 cd qbt-stats
@@ -60,12 +87,38 @@ To update, run `git pull` and then `python3 install.py` again. Your statistics a
 
 To uninstall, run `python3 install.py --uninstall`. Add `--purge` to also delete the statistics.
 
-You can also run it without installing: `python3 qbt_stats.py`. It is configured with the environment variables listed at the top of [`qbt_stats.py`](qbt_stats.py).
-
 ### Linux notes
 
 - Notifications use `notify-send` (package `libnotify-bin` or `libnotify`).
 - On a headless server with `qbittorrent-nox`, run `sudo loginctl enable-linger $USER` so the service keeps running after you log out.
+
+### With Docker
+
+```bash
+git clone https://github.com/Mrgabriel88/qbt-stats.git
+cd qbt-stats
+docker compose up -d --build
+```
+
+Before starting it, open [`docker-compose.yml`](docker-compose.yml) and check these settings:
+
+- **`QBT_URL`**: `http://host.docker.internal:8080` when qBittorrent runs on the same computer. If qBittorrent is in the same Compose file, use its service name instead, e.g. `http://qbittorrent:8080`.
+- **Login**: qBittorrent sees the container as another computer. Either tick *Bypass authentication for clients in whitelisted IP subnets* and add your Docker network (e.g. `172.16.0.0/12`), or set `QBT_USER` and `QBT_PASS`.
+- **`TZ`**: your time zone, so days and weeks start at your midnight.
+- **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
+- **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
+
+The statistics are kept in the `qbt-stats-data` volume. To update, run `git pull`, then `docker compose up -d --build`.
+
+In Docker, the dashboard is **read-only** by default: inside a container, every browser looks like another device. To pause, limit and remove torrents from the page, set `QBT_STATS_ACT_FROM` to the IP addresses that may do so.
+
+On Docker Desktop, every visitor shows up with the same address. Allowing that address allows everyone on your network.
+
+Notifications and the qBittorrent start time aren't available in Docker.
+
+### Without installing
+
+You can also run it directly: `python3 qbt_stats.py`. It is configured with the environment variables listed at the top of [`qbt_stats.py`](qbt_stats.py).
 
 ## Opening it from other devices
 
@@ -92,7 +145,7 @@ If another device can't connect, allow incoming connections for Python in the fi
 
 The project was developed and tested on **macOS**.
 
-Linux and Windows support (installer, notifications, disk space, process start time) is written but has not been tested on those systems yet. Bug reports are welcome.
+Linux, Windows and Docker support has been written but not yet tested on those systems. That covers the installer, notifications, disk space and the process start time on Linux and Windows, and the Docker image. Bug reports are welcome.
 
 ## Credits
 

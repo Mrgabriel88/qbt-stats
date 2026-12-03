@@ -33,7 +33,18 @@
 :root[data-easter="wicked"] h1::after { content: " 🌷"; }
 .tulip { position: fixed; top: -40px; z-index: 70; pointer-events: none; font-size: 26px; animation: fall linear forwards; }
 @keyframes fall { to { transform: translateY(110vh) rotate(var(--r)); opacity: .15; } }
-@media (prefers-reduced-motion: reduce) { .tulip { display: none; } }
+/* Glinda's pink bubbles: rise from the bottom, sway, then pop */
+.bubble { position: fixed; bottom: -90px; z-index: 69; pointer-events: none; border-radius: 50%;
+  width: var(--s); height: var(--s); border: 2px solid rgba(255, 150, 200, .95);
+  background: radial-gradient(circle at 32% 28%, rgba(255,255,255,.95) 0 7%, rgba(255,255,255,0) 9%),
+              radial-gradient(circle at 70% 75%, rgba(255,255,255,.35) 0 6%, rgba(255,255,255,0) 8%),
+              radial-gradient(circle at 50% 50%, rgba(255,111,174,.18) 40%, rgba(255,111,174,.5) 72%, rgba(255,140,200,.75) 100%);
+  box-shadow: 0 0 14px rgba(255,111,174,.45), inset 0 0 10px rgba(255,255,255,.25);
+  animation: rise var(--d) ease-in forwards, sway 2.6s ease-in-out infinite alternate; }
+@keyframes rise { 0% { transform: translateY(0) scale(.6); opacity: 0; } 8% { opacity: 1; }
+  88% { transform: translateY(-82vh) scale(1); opacity: 1; } 100% { transform: translateY(-86vh) scale(1.45); opacity: 0; } }
+@keyframes sway { from { margin-left: -18px; } to { margin-left: 18px; } }
+@media (prefers-reduced-motion: reduce) { .tulip, .bubble { display: none; } }
 :root[data-theme="dark"] {
     color-scheme: dark;
     --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
@@ -781,10 +792,21 @@ function easterEgg() {
   if (on === easterOn) return;
   easterOn = on;
   on ? document.documentElement.dataset.easter = "wicked" : delete document.documentElement.dataset.easter;
+  if (!on) document.querySelectorAll(".tulip, .bubble").forEach(e => e.remove());
   applyTheme();
   if (data) render();
   if (!on) return;
-  toast("🌷 Popular! Tulip theme on. Clear the search to change back.");
+  toast("🌷🫧 Popular! Tulip theme on. Clear the search to change back.");
+  for (let i = 0; i < 16; i++) {
+    const b = document.createElement("span");
+    b.className = "bubble";
+    b.style.left = 4 + Math.random() * 88 + "vw";
+    b.style.setProperty("--s", 28 + Math.random() * 64 + "px");
+    b.style.setProperty("--d", 4.5 + Math.random() * 3 + "s");
+    b.style.animationDelay = `${Math.random() * 2.5}s, ${-Math.random() * 2.6}s`;
+    document.body.appendChild(b);
+    setTimeout(() => b.remove(), 11000);
+  }
   for (let i = 0; i < 28; i++) {
     const t = document.createElement("span");
     t.className = "tulip"; t.textContent = i % 5 ? "🌷" : "💚";

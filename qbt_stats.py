@@ -10,6 +10,12 @@ qBittorrent's Web UI must be enabled. Settings via environment variables:
   QBT_STATS_PORT (default 8899)   QBT_STATS_INTERVAL seconds (default 30)
   QBT_STATS_LAN=0      only answer this computer (default: devices on the home network may read)
   QBT_STATS_NOTIFY=0   turn off the Monday summary and low-disk notifications
+Mostly for Docker:
+  QBT_STATS_PUBLIC_PORT  the port browsers use, if it differs from QBT_STATS_PORT (port mapping)
+  QBT_STATS_HOSTNAME     this machine's name, so http://<name>.local works (a container can't see it)
+  QBT_STATS_ACT_FROM     comma-separated IPs or networks that may also pause, limit and remove torrents
+                         (default: only this computer itself)
+  QBT_STATS_DISK_PATH    folder to measure free space for (default: qBittorrent's download folder)
 
 ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNet/lists_vpn.
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
@@ -56,6 +62,10 @@ SPEED_EVERY = float(os.environ.get("QBT_STATS_SPEED_EVERY", "1.5"))   # one tiny
 PEERS_EVERY = float(os.environ.get("QBT_STATS_PEERS_EVERY", "10"))    # only changes since the last call
 NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
 LAN = os.environ.get("QBT_STATS_LAN", "1") != "0"
+PUBLIC_PORT = int(os.environ.get("QBT_STATS_PUBLIC_PORT") or PORT)
+ACT_FROM = [ipaddress.ip_network(n.strip(), strict=False)
+            for n in os.environ.get("QBT_STATS_ACT_FROM", "").split(",") if n.strip()]
+DISK_PATH = os.environ.get("QBT_STATS_DISK_PATH")
 HERE = Path(__file__).parent
 TRACKER_EVERY = 15 * 60
 DISK_EVERY = 10 * 60
@@ -681,7 +691,7 @@ class Collector:
     # -- disk ------------------------------------------------------------------
     def collect_disk(self, now):
         if not self.save_path:
-            self.save_path = self.qbt.get("app/preferences").get("save_path")
+            self.save_path = DISK_PATH or self.qbt.get("app/preferences").get("save_path")
         try:
             du = shutil.disk_usage(self.save_path)
         except OSError:
@@ -1493,7 +1503,7 @@ def summary_text():
 
 # ---------------------------------------------------------------- web server
 SERVER_QBT = QBT()
-ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}"}   # may change things
+ALLOWED_HOSTS = {f"{h}:{p}" for h in ("localhost", "127.0.0.1", "[::1]") for p in {PORT, PUBLIC_PORT}}
 def local_name():
     """This computer's name on the home network, without .local (macOS: its Bonjour name)."""
     if IS_MAC:
@@ -1507,14 +1517,14 @@ def local_name():
     return (socket.gethostname() or platform.node()).split(".")[0].lower()
 
 
-HOST_NAME = local_name()
+HOST_NAME = (os.environ.get("QBT_STATS_HOSTNAME") or local_name()).lower().removesuffix(".local")
 
 
 def lan_host_ok(host):
     """Hosts other devices at home may use to read the dashboard: this computer's IP address or its .local name.
     Domain names are refused, so a website can't point its own name at this server (DNS rebinding)."""
     name, _, port = host.rpartition(":")
-    if port != str(PORT):
+    if port not in (str(PORT), str(PUBLIC_PORT)):
         return False
     name = name.strip("[]").lower()
     if HOST_NAME and name == HOST_NAME + ".local":
@@ -1527,9 +1537,12 @@ def lan_host_ok(host):
 
 class Handler(BaseHTTPRequestHandler):
     def is_local(self):
-        """The request comes from this computer itself (only then may it change anything)."""
-        return (ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:")).is_loopback
-                and self.headers.get("Host", "") in ALLOWED_HOSTS)
+        """May this request change anything? Only from this computer itself, or from QBT_STATS_ACT_FROM."""
+        client = ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:"))
+        host = self.headers.get("Host", "")
+        if client.is_loopback and host in ALLOWED_HOSTS:
+            return True
+        return any(client in n for n in ACT_FROM) and (host in ALLOWED_HOSTS or lan_host_ok(host))
 
     def host_ok(self):
         # Reading is allowed from this computer and from devices on the home network, by IP or .local name.
@@ -1569,7 +1582,7 @@ class Handler(BaseHTTPRequestHandler):
         # other websites can't send without the browser asking this server first (which it never allows).
         origin = self.headers.get("Origin")
         if (not self.is_local() or self.headers.get("X-QBT-Stats") != "1"
-                or (origin and urllib.parse.urlparse(origin).netloc not in ALLOWED_HOSTS)):
+                or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
         try:
             n = min(int(self.headers.get("Content-Length", 0)), 1 << 20)

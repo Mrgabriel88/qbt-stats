@@ -1,0 +1,10 @@
+{
+  "name": "qbt-stats",
+  "version": "1.0.0",
+  "description": "Installs, updates and troubleshoots qbt-stats, a local qBittorrent statistics dashboard (macOS, Linux, Windows, Docker)",
+  "author": { "name": "Mrgabriel88" },
+  "homepage": "https://github.com/Mrgabriel88/qbt-stats",
+  "repository": "https://github.com/Mrgabriel88/qbt-stats",
+  "license": "MIT",
+  "keywords": ["qbittorrent", "torrent", "statistics", "dashboard"]
+}

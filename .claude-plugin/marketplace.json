@@ -1,0 +1,15 @@
+{
+  "name": "qbt-stats",
+  "owner": { "name": "Mrgabriel88" },
+  "metadata": {
+    "description": "qBittorrent statistics dashboard, installable with Claude Code"
+  },
+  "plugins": [
+    {
+      "name": "qbt-stats",
+      "source": "./",
+      "description": "Installs, updates and troubleshoots qbt-stats, a local qBittorrent statistics dashboard",
+      "category": "productivity"
+    }
+  ]
+}
