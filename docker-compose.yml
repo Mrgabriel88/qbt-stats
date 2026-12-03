@@ -1,4 +1,5 @@
 # qbt-stats with Docker Compose.  Start:  docker compose up -d   then open http://localhost:8899
+# Update:  docker compose pull && docker compose up -d
 #
 # qBittorrent must let qbt-stats in. Either:
 #  - qBittorrent → Options → Web UI → "Bypass authentication for clients in whitelisted IP subnets",
@@ -6,8 +7,8 @@
 #  - set QBT_API_KEY (or QBT_USER and QBT_PASS) below.
 services:
   qbt-stats:
-    build: .
-    # image: ghcr.io/mrgabriel88/qbt-stats:latest   # if you publish an image, use it instead of build
+    image: ghcr.io/mrgabriel88/qbt-stats:latest
+    # build: .                # to build it yourself from a clone of the repository instead
     container_name: qbt-stats
     restart: unless-stopped
     ports:

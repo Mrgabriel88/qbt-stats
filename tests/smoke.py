@@ -1,0 +1,65 @@
+"""Smoke test: start qbt-stats without qBittorrent and check the dashboard and its guards answer.
+
+    python tests/smoke.py          (uses a temporary data folder and port 18899)
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+PORT = 18899
+
+
+def get(path, host=f"localhost:{PORT}"):
+    req = urllib.request.Request(f"http://127.0.0.1:{PORT}{path}", headers={"Host": host})
+    try:
+        with urllib.request.urlopen(req, timeout=20) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def main():
+    with tempfile.TemporaryDirectory() as d:
+        env = {**os.environ, "QBT_STATS_DIR": d, "QBT_STATS_PORT": str(PORT), "QBT_STATS_NOTIFY": "0",
+               "QBT_URL": "http://127.0.0.1:9"}   # nothing listens there: qBittorrent "not running"
+        out = subprocess.run([sys.executable, str(ROOT / "qbt_stats.py"), "--version"], capture_output=True, text=True)
+        assert out.stdout.startswith("qbt-stats "), out
+        proc = subprocess.Popen([sys.executable, str(ROOT / "qbt_stats.py")], env=env)
+        try:
+            for _ in range(60):
+                try:
+                    if get("/api/version")[0] == 200:
+                        break
+                except OSError:
+                    pass
+                time.sleep(0.5)
+            else:
+                raise SystemExit("qbt-stats didn't start")
+            checks = {
+                "page": get("/")[0] == 200,
+                "map": get("/world.json")[0] == 200,
+                "version": json.loads(get("/api/version")[1])["version"],
+                "stats": "can_act" in json.loads(get("/api/stats?period=week")[1]),
+                "fame": get("/api/fame?unit=day")[0] == 200,
+                "live without qBittorrent is 502": get("/api/live")[0] == 502,
+                "foreign host refused": get("/", host=f"evil.example:{PORT}")[0] == 403,
+                "database created": (Path(d) / "stats.db").exists(),
+            }
+            for k, v in checks.items():
+                print(f"{'ok ' if v else 'FAIL'}  {k}: {v}")
+            if not all(checks.values()):
+                raise SystemExit(1)
+        finally:
+            proc.terminate()
+            proc.wait(timeout=20)
+
+
+if __name__ == "__main__":
+    main()

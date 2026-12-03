@@ -49,6 +49,15 @@ When it says `Installed`, check `curl -s -o /dev/null -w "%{http_code}" http://l
 then tell the user to open http://localhost:8899. The first ISP database download takes a minute; charts fill
 in as data is recorded (every 30 seconds).
 
+## Installed with Homebrew or the double-click installer?
+
+- Homebrew (`brew list qbt-stats` succeeds): update with `brew upgrade qbt-stats`; change settings with
+  `qbt-stats-config` (same options as `install.py`, e.g. `--port`), then `brew services restart qbt-stats`.
+  The login options (`--api-key`, `--qbt-user`) prompt hidden, so the user runs those in their own terminal.
+  Don't also install it with `install.py`: both would use port 8899.
+- The double-click installers (`Install qbt-stats.command` / `.bat` from a release zip) run
+  `install.py --guided`, so everything in step 2 applies to them.
+
 ## 3. Docker instead
 
 Only when the user asks for Docker. The plugin folder is a cache that updates replace, so first copy the project

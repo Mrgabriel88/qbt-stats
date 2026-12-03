@@ -1679,4 +1679,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    if "--version" in sys.argv[1:]:
+        print(f"qbt-stats {__version__}")
+    else:
+        main()

@@ -1,0 +1,118 @@
+# Publishing a version: push a tag such as v0.2.0 (it must match __version__ in qbt_stats.py).
+# This then
+#   1. attaches qbt-stats-<version>.zip (with the double-click installers) and .tar.gz to a GitHub release,
+#   2. builds the Docker image for amd64 and arm64 and pushes it to ghcr.io/<owner>/qbt-stats,
+#   3. updates the Homebrew formula in <owner>/homebrew-tap (needs the TAP_DEPLOY_KEY secret).
+name: Release
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Check the tag matches the version
+        run: |
+          V="${GITHUB_REF_NAME#v}"
+          CODE=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' qbt_stats.py)
+          [ "$V" = "$CODE" ] || { echo "tag $GITHUB_REF_NAME but qbt_stats.py says $CODE"; exit 1; }
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+      - id: pack
+        name: Build the downloads
+        env:
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          D="qbt-stats-$V"
+          mkdir -p "dist/$D"
+          cp qbt_stats.py dashboard.html world.json install.py README.md LICENSE CHANGELOG.md \
+             Dockerfile docker-compose.yml "dist/$D/"
+          cp installers/* "dist/$D/"
+          chmod +x "dist/$D/"*.command "dist/$D/install.py" "dist/$D/qbt_stats.py"
+          cd dist
+          zip -qr "$D.zip" "$D"
+          tar -czf "$D.tar.gz" "$D"
+          echo "sha256=$(sha256sum "$D.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          # release notes: this version's section of CHANGELOG.md
+          awk -v v="## $V" '$0==v{on=1;next} /^## /{on=0} on' ../CHANGELOG.md > notes.md
+          cat >> notes.md <<'NOTES'
+
+          ### Install
+          - **Double-click:** download the zip below, unzip it and open `Install qbt-stats.command` (macOS) or `Install qbt-stats.bat` (Windows). See the README if macOS says it can't check the file.
+          - **Homebrew:** `brew install mrgabriel88/tap/qbt-stats` and `brew services start qbt-stats`
+          - **Docker:** `docker pull ghcr.io/mrgabriel88/qbt-stats:latest`
+          - **Claude Code:** `/plugin install qbt-stats --marketplace Mrgabriel88/qbt-stats`
+          NOTES
+          sed -i 's/^          //' notes.md
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          V: ${{ steps.v.outputs.version }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" "dist/qbt-stats-$V.zip" "dist/qbt-stats-$V.tar.gz" \
+            --title "qbt-stats $V" --notes-file dist/notes.md
+
+  docker:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ github.repository }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+
+  homebrew:
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update the formula in the tap
+        env:
+          TAP_DEPLOY_KEY: ${{ secrets.TAP_DEPLOY_KEY }}
+          V: ${{ needs.package.outputs.version }}
+          SHA: ${{ needs.package.outputs.sha256 }}
+        run: |
+          if [ -z "$TAP_DEPLOY_KEY" ]; then echo "::warning::TAP_DEPLOY_KEY isn't set; the Homebrew formula wasn't updated"; exit 0; fi
+          mkdir -p ~/.ssh && echo "$TAP_DEPLOY_KEY" > ~/.ssh/tap && chmod 600 ~/.ssh/tap
+          export GIT_SSH_COMMAND="ssh -i ~/.ssh/tap -o StrictHostKeyChecking=accept-new"
+          git clone "git@github.com:${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" tap
+          mkdir -p tap/Formula
+          sed -e "s/@VERSION@/$V/g" -e "s/@SHA256@/$SHA/g" packaging/qbt-stats.rb > tap/Formula/qbt-stats.rb
+          cd tap
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/qbt-stats.rb
+          git diff --cached --quiet && { echo "formula unchanged"; exit 0; }
+          git commit -m "qbt-stats $V"
+          git push

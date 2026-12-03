@@ -9,3 +9,4 @@ First release.
 - Signs in to qBittorrent with no login (localhost bypass), an API key (qBittorrent 5.2+), or a user name and password.
 - Installer for macOS (launchd), Linux (systemd) and Windows (Task Scheduler); Docker image and Compose file.
 - Claude Code plugin that installs, updates and troubleshoots it.
+- Downloads: double-click installers for macOS and Windows, a Homebrew tap, and a Docker image for amd64 and arm64.

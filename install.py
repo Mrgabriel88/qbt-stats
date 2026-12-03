@@ -4,6 +4,8 @@
     python3 install.py                 install, or update an existing install
     python3 install.py --uninstall     stop and remove the service (your statistics are kept)
     python3 install.py --uninstall --purge   also delete the statistics and downloaded lists
+    python3 install.py --guided        step by step: checks qBittorrent and asks about its login
+    python3 install.py --settings-only --api-key   only save settings (Homebrew and Docker installs)
 
 macOS: a launchd agent.  Linux: a systemd user service.  Windows: a Task Scheduler task at logon.
 Run it as yourself, not as root / administrator. Only the Python standard library is needed.
@@ -19,6 +21,7 @@ import subprocess
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -213,6 +216,69 @@ def check_qbt(url, key):
         print(f"Warning: qBittorrent isn't reachable at {url} ({e}); installing anyway.")
 
 
+def probe(url, login):
+    """'ok', 'login' (qBittorrent wants one, or rejected ours) or 'down'."""
+    base = url.rstrip("/") + "/api/v2/"
+    headers = {"Authorization": f"Bearer {login['QBT_API_KEY']}"} if login.get("QBT_API_KEY") else {}
+    try:
+        if login.get("QBT_USER"):
+            data = urllib.parse.urlencode({"username": login["QBT_USER"],
+                                           "password": login.get("QBT_PASS", "")}).encode()
+            r = urllib.request.urlopen(urllib.request.Request(base + "auth/login", data=data,
+                                                              headers={"Referer": url}), timeout=5)
+            return "ok" if r.status == 204 or r.read().strip() == b"Ok." else "login"
+        urllib.request.urlopen(urllib.request.Request(base + "app/version", headers=headers), timeout=5).read()
+        return "ok"
+    except urllib.error.HTTPError as e:
+        return "login" if e.code in (401, 403) else "down"
+    except OSError:
+        return "down"
+
+
+def ask(prompt):
+    try:
+        return input(prompt).strip()
+    except EOFError:
+        sys.exit("\nCancelled.")
+
+
+def guided(cfg):
+    """Check that qBittorrent answers and settle how to sign in. Returns the new login settings,
+    or None to keep the saved ones."""
+    saved = {k: cfg[k] for k in ("QBT_API_KEY", "QBT_USER", "QBT_PASS") if k in cfg}
+    login, new = saved, False
+    print(f"Checking qBittorrent at {cfg['QBT_URL']} ...")
+    while True:
+        state = probe(cfg["QBT_URL"], login)
+        if state == "ok":
+            how = "API key" if login.get("QBT_API_KEY") else "user name" if login.get("QBT_USER") else "no login"
+            print(f"✓ qBittorrent answers ({how}).\n")
+            return login if new else None
+        if state == "down":
+            print(f"\nqBittorrent's Web UI doesn't answer at {cfg['QBT_URL']}.\n"
+                  "Start qBittorrent and turn on Tools → Options → Web UI (on macOS: qBittorrent → Settings).")
+            c = ask("Press Return to check again, type another address (e.g. http://localhost:8081), "
+                    "or s to install anyway: ")
+            if c.lower() == "s":
+                return login if new else None
+            if c:
+                cfg["QBT_URL"] = c if "://" in c else "http://" + c
+            continue
+        print("\nqBittorrent wants a login" + (" and rejected the saved one." if login else ".") +
+              "\n  1  I'll tick \"Bypass authentication for clients on localhost\" in Options → Web UI "
+              "(easiest; then press 1)\n  2  Use an API key (qBittorrent 5.2+: Options → Web UI → API key)"
+              "\n  3  Use my Web UI user name and password")
+        c = ask("Choose 1, 2 or 3: ")
+        if c == "1":
+            login, new = {}, True
+        elif c == "2":
+            key = getpass.getpass("API key (paste it; it isn't shown): ").strip()
+            login, new = ({"QBT_API_KEY": key}, True) if key else (login, new)
+        elif c == "3":
+            user = ask("User name: ")
+            login, new = {"QBT_USER": user, "QBT_PASS": getpass.getpass("Password (not shown): ")}, True
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description="Install qbt-stats as a background service.")
@@ -231,6 +297,10 @@ def main():
     ap.add_argument("--no-notify", dest="notify", action="store_false", default=None,
                     help="no weekly summary or low-disk notifications")
     ap.add_argument("--notify", dest="notify", action="store_true", help="turn them back on (the default)")
+    ap.add_argument("--guided", action="store_true",
+                    help="check qBittorrent first and ask how to sign in (used by the double-click installers)")
+    ap.add_argument("--settings-only", action="store_true",
+                    help="only save settings; don't install a service (for Homebrew or a service you run yourself)")
     ap.add_argument("--name", default="qbt-stats", help=argparse.SUPPRESS)   # for side-by-side test installs
     a = ap.parse_args()
 
@@ -266,22 +336,22 @@ def main():
     if a.notify is not None:
         cfg["QBT_STATS_NOTIFY"] = "1" if a.notify else "0"
     port = int(cfg["QBT_STATS_PORT"])
-    if not port_ok(port):
+    if not a.settings_only and not port_ok(port):
         sys.exit(f"Port {port} is used by another program. Choose another one, e.g. --port {port + 1}")
 
-    missing = [f for f in FILES if not (HERE / f).exists()]
-    if missing:
-        sys.exit(f"missing next to install.py: {', '.join(missing)}")
-    ddir.mkdir(parents=True, exist_ok=True)
-    for f in FILES:
-        shutil.copy2(HERE / f, ddir / f)
-    script = ddir / "qbt_stats.py"
-
     logins = ("QBT_API_KEY", "QBT_USER", "QBT_PASS")
-    if a.no_login or a.api_key or a.qbt_user:
+    if a.guided:
+        login = guided(cfg)
+        if login is not None:   # None: the saved login (or none) already works
+            for k in logins:
+                cfg.pop(k, None)
+            cfg.update(login)
+    elif a.no_login or a.api_key or a.qbt_user:
         for k in logins:
             cfg.pop(k, None)
-    if a.api_key:
+    if a.guided:
+        pass
+    elif a.api_key:
         key = getpass.getpass("qBittorrent API key (Options → Web UI → API key): ").strip()
         if not key:
             sys.exit("No API key entered.")
@@ -291,6 +361,18 @@ def main():
         cfg["QBT_USER"] = a.qbt_user
         cfg["QBT_PASS"] = getpass.getpass(f"qBittorrent Web UI password for {a.qbt_user}: ")
     private_write(settings_file, json.dumps(cfg, indent=2) + "\n")
+    if a.settings_only:
+        print(f"Settings saved in {settings_file}. Restart qbt-stats to use them "
+              f"(Homebrew: brew services restart qbt-stats).")
+        return
+
+    missing = [f for f in FILES if not (HERE / f).exists()]
+    if missing:
+        sys.exit(f"missing next to install.py: {', '.join(missing)}")
+    ddir.mkdir(parents=True, exist_ok=True)
+    for f in FILES:
+        shutil.copy2(HERE / f, ddir / f)
+    script = ddir / "qbt_stats.py"
 
     # the service itself only needs to know where the data folder is, when it isn't the usual one
     env = {"QBT_STATS_DIR": str(ddir)} if os.environ.get("QBT_STATS_DIR") else {}
@@ -313,6 +395,9 @@ def main():
         print("The service was installed but isn't answering yet; check the log below.")
     login = ("API key" if cfg.get("QBT_API_KEY") else f"user {cfg['QBT_USER']}" if cfg.get("QBT_USER")
              else "none (localhost bypass)")
+    if a.guided:   # the double-click installers: show the result right away
+        import webbrowser
+        webbrowser.open(url)
     print(f"Installed qbt-stats {version()}: {what}\nProgram and data: {ddir}\n"
           f"qBittorrent: {cfg['QBT_URL']}, login: {login}\nDashboard: {url}")
 

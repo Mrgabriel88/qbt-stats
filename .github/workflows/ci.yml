@@ -1,0 +1,71 @@
+# Checks every push: the service starts and answers on Linux, macOS and Windows, the Windows
+# installer works end to end, and the Docker image builds.
+name: CI
+on:
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "packaging/**", ".claude-plugin/**", "skills/**"]
+  pull_request:
+    paths-ignore: ["**.md", "packaging/**", ".claude-plugin/**", "skills/**"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: "3.9" }
+          - { os: ubuntu-latest, python: "3.13" }
+          - { os: macos-latest, python: "3.13" }
+          - { os: windows-latest, python: "3.13" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Smoke test
+        run: python tests/smoke.py
+      - name: Installer help and settings-only mode
+        shell: bash
+        env:
+          QBT_STATS_DIR: ${{ runner.temp }}/qbt-settings
+        run: |
+          python install.py --help
+          python install.py --settings-only --port 8900 --no-notify
+          python -c "import json,os; c=json.load(open(os.path.join(os.environ['QBT_STATS_DIR'],'settings.json'))); assert c['QBT_STATS_PORT']==8900, c; print(c)"
+
+  windows-install:
+    # installs the real Task Scheduler service on a Windows runner, checks it answers, removes it
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install, check, uninstall
+        shell: pwsh
+        run: |
+          python install.py --no-notify --qbt-url http://127.0.0.1:9
+          $r = Invoke-WebRequest -UseBasicParsing http://localhost:8899/api/version
+          Write-Output $r.Content
+          if ($r.StatusCode -ne 200) { exit 1 }
+          python install.py --uninstall --purge
+          Start-Sleep -Seconds 3
+          try { Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://localhost:8899/ ; Write-Error "still running"; exit 1 } catch { Write-Output "stopped" }
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build and run the image
+        run: |
+          docker build -t qbt-stats:ci .
+          docker run -d --name qbt -p 8899:8899 -e QBT_URL=http://127.0.0.1:9 qbt-stats:ci
+          for i in $(seq 30); do curl -fs http://localhost:8899/api/version && break; sleep 1; done
+          curl -fs http://localhost:8899/api/version
+          docker logs qbt

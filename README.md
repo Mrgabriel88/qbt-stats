@@ -11,11 +11,13 @@ It is one Python file plus one HTML page. It needs no dependencies beyond Python
 1. In qBittorrent, turn on **Tools → Options → Web UI**.
 2. Install qbt-stats in one of these ways:
 
-   | How | Command | Good for |
+   | How | What to do | Good for |
    |---|---|---|
+   | **Double-click** | Download the zip from the [latest release](https://github.com/Mrgabriel88/qbt-stats/releases/latest), unzip it, open **Install qbt-stats** (`.command` on macOS, `.bat` on Windows) | no Terminal needed |
+   | **Homebrew** | `brew install mrgabriel88/tap/qbt-stats` then `brew services start qbt-stats` | Mac and Linux users with Homebrew |
+   | **Docker** | `docker run -d --name qbt-stats -p 8899:8899 -v qbt-stats-data:/data ghcr.io/mrgabriel88/qbt-stats` | servers and NAS boxes |
    | **Claude Code** | `/plugin install qbt-stats --marketplace Mrgabriel88/qbt-stats`, then ask *"Install qbt-stats"* | letting Claude check and set everything up |
-   | **Installer** | `git clone https://github.com/Mrgabriel88/qbt-stats.git && cd qbt-stats && python3 install.py` | macOS, Linux, Windows desktops |
-   | **Docker** | `git clone https://github.com/Mrgabriel88/qbt-stats.git && cd qbt-stats && docker compose up -d --build` | servers and NAS boxes |
+   | **From source** | `git clone https://github.com/Mrgabriel88/qbt-stats.git && cd qbt-stats && python3 install.py` | developers |
 
 3. Open **http://localhost:8899**.
 
@@ -49,7 +51,34 @@ Details for each option follow [below](#install).
 
 ## Install
 
-There are three ways to install it: let Claude Code do it, use the installer yourself, or run it in Docker.
+### Double-click installer
+
+1. Download `qbt-stats-<version>.zip` from the [latest release](https://github.com/Mrgabriel88/qbt-stats/releases/latest) and unzip it.
+2. Open **`Install qbt-stats.command`** (macOS) or **`Install qbt-stats.bat`** (Windows).
+3. A window checks that qBittorrent answers. If qBittorrent asks for a login, the window lets you choose:
+   - tick "Bypass authentication for clients on localhost" in qBittorrent;
+   - paste an API key;
+   - enter your Web UI user name and password.
+4. The dashboard opens in your browser when it's done.
+
+To update, download the new zip and open the installer again; your statistics and settings are kept. **`Uninstall qbt-stats`** removes it again.
+
+Python 3.9 or newer must be installed. If it's missing, the installer says so and opens python.org. On Windows, tick *Add python.exe to PATH* when installing Python.
+
+**If macOS says it can't check the file for malicious software:** the installer isn't signed with a paid Apple certificate. Go to **System Settings → Privacy & Security**, scroll down and click **Open Anyway** next to "Install qbt-stats.command". You only need to do this once per file. Windows may show a similar SmartScreen warning: click **More info → Run anyway**.
+
+### With Homebrew
+
+```bash
+brew install mrgabriel88/tap/qbt-stats
+brew services start qbt-stats
+```
+
+Then open **http://localhost:8899**.
+
+- **Updates:** `brew upgrade qbt-stats` gets the new version; Homebrew restarts the service for you.
+- **Login and settings:** run `qbt-stats-config --api-key` (or `--qbt-user NAME`, `--port N`, …), then `brew services restart qbt-stats`. See `qbt-stats-config --help`.
+- **Log:** `$(brew --prefix)/var/log/qbt-stats.log`.
 
 ### With Claude Code
 
@@ -74,7 +103,7 @@ In the Claude desktop app, the same works in the **Code** tab.
 
 Claude never asks for your qBittorrent password. If the Web UI needs a login, Claude gives you the installer command to run in your own terminal, where the password is entered hidden.
 
-### With the installer
+### From source
 
 ```bash
 git clone https://github.com/Mrgabriel88/qbt-stats.git
@@ -117,13 +146,18 @@ To uninstall, run `python3 install.py --uninstall`. Add `--purge` to also delete
 
 ### With Docker
 
+A ready-made image for amd64 and arm64 (Raspberry Pi and many NAS boxes) is at `ghcr.io/mrgabriel88/qbt-stats`.
+
+The easiest way is with [`docker-compose.yml`](docker-compose.yml): download it, adjust it, then run `docker compose up -d`. Without Compose:
+
 ```bash
-git clone https://github.com/Mrgabriel88/qbt-stats.git
-cd qbt-stats
-docker compose up -d --build
+docker run -d --name qbt-stats --restart unless-stopped -p 8899:8899 \
+  -v qbt-stats-data:/data -e TZ=Europe/Berlin \
+  -e QBT_URL=http://host.docker.internal:8080 --add-host host.docker.internal:host-gateway \
+  ghcr.io/mrgabriel88/qbt-stats:latest
 ```
 
-Before starting it, open [`docker-compose.yml`](docker-compose.yml) and check these settings:
+Check these settings first:
 
 - **`QBT_URL`**: `http://host.docker.internal:8080` when qBittorrent runs on the same computer. If qBittorrent is in the same Compose file, use its service name instead, e.g. `http://qbittorrent:8080`.
 - **Login**: qBittorrent sees the container as another computer. Do one of these:
@@ -134,7 +168,7 @@ Before starting it, open [`docker-compose.yml`](docker-compose.yml) and check th
 - **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
 - **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
 
-The statistics are kept in the `qbt-stats-data` volume. To update, run `git pull`, then `docker compose up -d --build`.
+The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.1` and `0.1.0` are available.
 
 In Docker, the dashboard is **read-only** by default: inside a container, every browser looks like another device. To pause, limit and remove torrents from the page, set `QBT_STATS_ACT_FROM` to the IP addresses that may do so.
 
@@ -178,9 +212,14 @@ If another device can't connect, allow incoming connections for Python in the fi
 
 ## Platform status
 
-The project was developed and tested on **macOS**.
+The project was developed and is used daily on **macOS**.
 
-Linux, Windows and Docker support has been written but not yet tested on those systems. That covers the installer, notifications, disk space and the process start time on Linux and Windows, and the Docker image. Bug reports are welcome.
+GitHub Actions tests every change on real machines:
+- **Linux, macOS and Windows:** the service starts, answers and guards itself.
+- **Windows:** the installer sets up the scheduled task and removes it again.
+- **Docker:** the image builds and starts.
+
+Notifications on Linux and Windows haven't been tested yet. Bug reports are welcome.
 
 ## Credits
 
