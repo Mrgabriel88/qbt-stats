@@ -1,0 +1,1621 @@
+#!/usr/bin/env python3
+"""qBittorrent statistics: records transfer history and serves a local dashboard.
+
+Run:  python3 qbt_stats.py          then open http://localhost:8899
+qBittorrent's Web UI must be enabled. Settings via environment variables:
+  QBT_URL   (default http://localhost:8080)
+  QBT_USER / QBT_PASS   only needed if the Web UI asks for a login from localhost
+  QBT_STATS_DIR  data folder (default: ~/Library/Application Support/qbt-stats on macOS,
+                 ~/.local/share/qbt-stats on Linux, %LOCALAPPDATA%\\qbt-stats on Windows)
+  QBT_STATS_PORT (default 8899)   QBT_STATS_INTERVAL seconds (default 30)
+  QBT_STATS_LAN=0      only answer this computer (default: devices on the home network may read)
+  QBT_STATS_NOTIFY=0   turn off the Monday summary and low-disk notifications
+
+ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNet/lists_vpn.
+Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
+Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
+"""
+import bisect
+import gzip
+import http.cookiejar
+import ipaddress
+import json
+import os
+import platform
+import re
+import shutil
+import socket
+import sqlite3
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+QBT_URL = os.environ.get("QBT_URL", "http://localhost:8080").rstrip("/")
+IS_MAC, IS_WIN = sys.platform == "darwin", os.name == "nt"
+
+
+def default_data_dir():
+    if IS_MAC:
+        return Path.home() / "Library/Application Support/qbt-stats"
+    if IS_WIN:
+        return Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData/Local")) / "qbt-stats"
+    return Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local/share")) / "qbt-stats"
+
+
+DATA_DIR = Path(os.environ.get("QBT_STATS_DIR", default_data_dir()))
+DB_PATH = DATA_DIR / "stats.db"
+PORT = int(os.environ.get("QBT_STATS_PORT", "8899"))
+INTERVAL = int(os.environ.get("QBT_STATS_INTERVAL", "30"))
+SPEED_EVERY = float(os.environ.get("QBT_STATS_SPEED_EVERY", "1.5"))   # one tiny request
+PEERS_EVERY = float(os.environ.get("QBT_STATS_PEERS_EVERY", "10"))    # only changes since the last call
+NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
+LAN = os.environ.get("QBT_STATS_LAN", "1") != "0"
+HERE = Path(__file__).parent
+TRACKER_EVERY = 15 * 60
+DISK_EVERY = 10 * 60
+
+ASN_URL = "https://iptoasn.com/data/ip2asn-combined.tsv.gz"
+VPN_URL = "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/vpn/ipv4.txt"
+DC_URL = "https://raw.githubusercontent.com/X4BNet/lists_vpn/main/output/datacenter/ipv4.txt"
+REFRESH_EVERY = 7 * 86400
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS torrent_hour(hour INTEGER, hash TEXT, up INTEGER DEFAULT 0, down INTEGER DEFAULT 0,
+  PRIMARY KEY(hour, hash));
+CREATE TABLE IF NOT EXISTS seed_day(day INTEGER, hash TEXT, seed INTEGER DEFAULT 0, PRIMARY KEY(day, hash));
+-- traffic split by a peer property: dim is country | isp | kind | source | tracker | client
+CREATE TABLE IF NOT EXISTS dim_hour(hour INTEGER, dim TEXT, key TEXT, up INTEGER DEFAULT 0, down INTEGER DEFAULT 0,
+  conns INTEGER DEFAULT 0, PRIMARY KEY(hour, dim, key));
+CREATE TABLE IF NOT EXISTS labels(dim TEXT, key TEXT, name TEXT, extra TEXT, PRIMARY KEY(dim, key));
+-- seconds per hour in each state; time not covered at all = computer off or asleep
+CREATE TABLE IF NOT EXISTS uptime_hour(hour INTEGER PRIMARY KEY, connected INTEGER DEFAULT 0,
+  firewalled INTEGER DEFAULT 0, disconnected INTEGER DEFAULT 0, stopped INTEGER DEFAULT 0);
+-- speed (bytes/s), weighted by time: samples = seconds measured, up_sum / dl_sum = bytes/s x seconds;
+-- limited / at_limit = seconds an upload limit was set / reached
+CREATE TABLE IF NOT EXISTS speed_hour(hour INTEGER PRIMARY KEY, samples INTEGER DEFAULT 0, up_sum INTEGER DEFAULT 0,
+  up_max INTEGER DEFAULT 0, dl_sum INTEGER DEFAULT 0, dl_max INTEGER DEFAULT 0, limited INTEGER DEFAULT 0,
+  at_limit INTEGER DEFAULT 0, up_limit INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS disk_hour(hour INTEGER PRIMARY KEY, free INTEGER, total INTEGER, path TEXT);
+-- tracker announces seen per poll: working / failing / other (not contacted yet, updating, disabled)
+CREATE TABLE IF NOT EXISTS tracker_hour(hour INTEGER, host TEXT, working INTEGER DEFAULT 0, failing INTEGER DEFAULT 0,
+  other INTEGER DEFAULT 0, PRIMARY KEY(hour, host));
+CREATE TABLE IF NOT EXISTS tracker_now(host TEXT PRIMARY KEY, torrents INTEGER, working INTEGER, failing INTEGER,
+  msg TEXT, seeds INTEGER, leeches INTEGER, ts INTEGER);
+-- connection attempts refused by the IP filter, by the country of the IP's network
+CREATE TABLE IF NOT EXISTS blocked_hour(hour INTEGER, cc TEXT, n INTEGER DEFAULT 0, PRIMARY KEY(hour, cc));
+CREATE TABLE IF NOT EXISTS blocked_ip_day(day INTEGER, ip TEXT, PRIMARY KEY(day, ip));
+CREATE TABLE IF NOT EXISTS torrents(hash TEXT PRIMARY KEY, name TEXT, size INTEGER, added_on INTEGER,
+  uploaded INTEGER, downloaded INTEGER, seeding_time INTEGER, ratio REAL, state TEXT, last_seen INTEGER);
+CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+-- per torrent, per day: traffic by peer country / client / ISP (for the torrent and ISP detail panels)
+CREATE TABLE IF NOT EXISTS td_day(day INTEGER, hash TEXT, dim TEXT, key TEXT, up INTEGER DEFAULT 0,
+  down INTEGER DEFAULT 0, PRIMARY KEY(day, hash, dim, key));
+-- per country, per day: traffic by ISP / connection type / client / peer source (for the country panel)
+CREATE TABLE IF NOT EXISTS cd_day(day INTEGER, cc TEXT, dim TEXT, key TEXT, up INTEGER DEFAULT 0,
+  down INTEGER DEFAULT 0, conns INTEGER DEFAULT 0, PRIMARY KEY(day, cc, dim, key));
+CREATE INDEX IF NOT EXISTS td_dim ON td_day(dim, key, day);
+-- peers connected at the same time (sum over all torrents), sampled every check
+CREATE TABLE IF NOT EXISTS peers_hour(hour INTEGER PRIMARY KEY, samples INTEGER DEFAULT 0, peers_sum INTEGER DEFAULT 0,
+  peers_max INTEGER DEFAULT 0, peers_max_at INTEGER);
+"""
+TD_DIMS = ("country", "client", "isp")
+CD_DIMS = ("isp", "kind", "client", "source")
+TORRENT_COLS = {"category": "TEXT", "tags": "TEXT", "last_activity": "INTEGER", "num_complete": "INTEGER",
+                "num_incomplete": "INTEGER", "total_wasted": "INTEGER", "tracker": "TEXT"}
+
+
+def db():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(DB_PATH, timeout=30)
+    con.row_factory = sqlite3.Row
+    return con
+
+
+def log(*a):
+    print(time.strftime("%Y-%m-%d %H:%M:%S"), *a, file=sys.stderr, flush=True)
+
+
+def migrate(con):
+    con.executescript(SCHEMA)
+    has = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if "country_hour" in has:  # version 1 stored countries in their own table
+        con.execute("INSERT OR IGNORE INTO dim_hour SELECT hour, 'country', cc, up, down, 0 FROM country_hour")
+        con.execute("INSERT OR IGNORE INTO labels SELECT 'country', cc, name, NULL FROM countries")
+        con.execute("DROP TABLE country_hour")
+        con.execute("DROP TABLE IF EXISTS countries")
+    cols = {r[1] for r in con.execute("PRAGMA table_info(torrents)")}
+    for c, t in TORRENT_COLS.items():
+        if c not in cols:
+            con.execute(f"ALTER TABLE torrents ADD COLUMN {c} {t}")
+    if "wasted" not in {r[1] for r in con.execute("PRAGMA table_info(torrent_hour)")}:
+        con.execute("ALTER TABLE torrent_hour ADD COLUMN wasted INTEGER DEFAULT 0")
+    # one "Unknown" client: unreadable peer IDs ("Unknown [...]"), no ID, and traffic not matched to a peer ("?")
+    odd = "dim = 'client' AND (key LIKE 'Unknown [%' OR key = '?')"
+    if con.execute(f"SELECT 1 FROM dim_hour WHERE {odd} LIMIT 1").fetchone() or \
+            con.execute(f"SELECT 1 FROM cd_day WHERE {odd} LIMIT 1").fetchone():
+        con.execute(f"INSERT INTO dim_hour(hour, dim, key, up, down, conns) SELECT hour, 'client', 'Unknown', SUM(up), "
+                    f"SUM(down), SUM(conns) FROM dim_hour WHERE {odd} GROUP BY hour ON CONFLICT(hour, dim, key) DO UPDATE "
+                    "SET up = up + excluded.up, down = down + excluded.down, conns = conns + excluded.conns")
+        con.execute(f"INSERT INTO td_day(day, hash, dim, key, up, down) SELECT day, hash, 'client', 'Unknown', SUM(up), "
+                    f"SUM(down) FROM td_day WHERE {odd} GROUP BY day, hash ON CONFLICT(day, hash, dim, key) DO UPDATE "
+                    "SET up = up + excluded.up, down = down + excluded.down")
+        con.execute(f"INSERT INTO cd_day(day, cc, dim, key, up, down, conns) SELECT day, cc, 'client', 'Unknown', "
+                    f"SUM(up), SUM(down), SUM(conns) FROM cd_day WHERE {odd} GROUP BY day, cc ON CONFLICT(day, cc, dim, key) "
+                    "DO UPDATE SET up = up + excluded.up, down = down + excluded.down, conns = conns + excluded.conns")
+        for t in ("dim_hour", "td_day", "cd_day"):
+            con.execute(f"DELETE FROM {t} WHERE {odd}")
+        con.execute("DELETE FROM labels WHERE dim = 'client' AND (key LIKE 'Unknown [%' OR key = '?')")
+        con.execute("INSERT OR REPLACE INTO labels VALUES('client', 'Unknown', 'Unknown', NULL)")
+    if "tot_max" in {r[1] for r in con.execute("PRAGMA table_info(speed_hour)")}:
+        # hours from before the combined speed was measured: upload + download was at least the bigger peak
+        con.execute("UPDATE speed_hour SET "
+                    "tot_max_at = CASE WHEN up_max > COALESCE(tot_max, 0) AND up_max >= dl_max THEN up_max_at "
+                    "WHEN dl_max > COALESCE(tot_max, 0) THEN dl_max_at ELSE tot_max_at END, "
+                    "tot_max = MAX(COALESCE(tot_max, 0), up_max, dl_max) "
+                    "WHERE COALESCE(tot_max, 0) < MAX(up_max, dl_max)")
+    if meta_get(con, "samples_are_seconds") is None:
+        con.execute("UPDATE speed_hour SET samples = samples * 30, up_sum = up_sum * 30, dl_sum = dl_sum * 30, "
+                    "limited = limited * 30, at_limit = at_limit * 30")
+        con.execute("UPDATE peers_hour SET samples = samples * 30, peers_sum = peers_sum * 30")
+        meta_set(con, "samples_are_seconds", 1)
+    if "tot_max" not in {r[1] for r in con.execute("PRAGMA table_info(speed_hour)")}:
+        # fastest moment with upload and download together, and when the upload / download peaks happened
+        for c in ("tot_max INTEGER DEFAULT 0", "up_max_at INTEGER", "dl_max_at INTEGER", "tot_max_at INTEGER"):
+            con.execute(f"ALTER TABLE speed_hour ADD COLUMN {c}")
+        meta_set(con, "fame_since", int(time.time()))
+    con.commit()
+
+
+def meta_get(con, key, default=None):
+    r = con.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+    return r[0] if r else default
+
+
+def meta_set(con, key, value):
+    con.execute("INSERT OR REPLACE INTO meta VALUES(?, ?)", (key, str(value)))
+
+
+def notify(title, text):
+    if not NOTIFY:
+        return
+    try:
+        if IS_MAC:
+            q = lambda s: '"' + str(s).replace("\\", "\\\\").replace('"', '\\"') + '"'
+            cmd = ["osascript", "-e", f"display notification {q(text)} with title {q(title)}"]
+        elif IS_WIN:
+            # a Windows toast; title and text arrive as environment variables, never as code
+            ps = ("[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, "
+                  "ContentType=WindowsRuntime] > $null;"
+                  "$x = [Windows.UI.Notifications.ToastNotificationManager]::GetTemplateContent(1);"
+                  "$t = $x.GetElementsByTagName('text');"
+                  "$t.Item(0).AppendChild($x.CreateTextNode($env:QBT_T)) > $null;"
+                  "$t.Item(1).AppendChild($x.CreateTextNode($env:QBT_B)) > $null;"
+                  "$app = '{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe';"
+                  "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($app)"
+                  ".Show([Windows.UI.Notifications.ToastNotification]::new($x))")
+            subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", ps], timeout=30,
+                           capture_output=True, env={**os.environ, "QBT_T": str(title), "QBT_B": str(text)},
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            return
+        else:
+            cmd = ["notify-send", "--app-name=qBittorrent stats", str(title), str(text)]
+        subprocess.run(cmd, timeout=15, capture_output=True)
+    except Exception as e:
+        log("notification failed:", e)
+
+
+# ---------------------------------------------------------------- IP -> ISP / VPN / country
+VPN_WORDS = re.compile(r"\bvpn\b|proton|mullvad|nordvpn|packethub|surfshark|expressvpn|private internet access|"
+                       r"\bivpn\b|windscribe|airvpn|cyberghost|torguard|hide\.me", re.I)
+DC_WORDS = re.compile(r"hosting|datacenter|data center|data-center|\bserver|cloud|\bcolo|\bvps\b|m247|leaseweb|"
+                      r"\bovh|hetzner|datacamp|cdn77|digitalocean|linode|akamai|vultr|choopa|contabo|amazon|"
+                      r"microsoft|oracle|scaleway|online s\.a\.s|feral|seedhost|whatbox|ultra\.cc|psychz|"
+                      r"servers\.com|serverion|worldstream|clouvider|frantech|buyvm", re.I)
+KIND_NAMES = {"vpn": "Known VPN provider", "dc": "Datacenter / server", "home": "Home or mobile ISP",
+              "?": "Unknown"}
+
+
+def _key16(ip):
+    a = ipaddress.ip_address(ip)
+    if a.version == 4:
+        a = ipaddress.IPv6Address("::ffff:" + str(a))
+    return a.packed
+
+
+def _ranges(path):
+    """CIDR list file -> sorted, merged (starts, ends) of IPv4 ints."""
+    rs = []
+    for line in open(path, encoding="utf-8", errors="ignore"):
+        line = line.split("#")[0].strip()
+        if not line:
+            continue
+        try:
+            n = ipaddress.ip_network(line, strict=False)
+        except ValueError:
+            continue
+        if n.version == 4:
+            rs.append((int(n[0]), int(n[-1])))
+    rs.sort()
+    starts, ends = [], []
+    for a, b in rs:
+        if ends and a <= ends[-1] + 1:
+            ends[-1] = max(ends[-1], b)
+        else:
+            starts.append(a)
+            ends.append(b)
+    return starts, ends
+
+
+class IPInfo:
+    def __init__(self):
+        self.asn_db = DATA_DIR / "asn.db"
+        self.con = None
+        self.vpn = self.dc = ([], [])
+        self.cache = {}
+        self.next_check = 0
+
+    def _download(self, url, dest):
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        req = urllib.request.Request(url, headers={"User-Agent": "qbt-stats"})
+        with urllib.request.urlopen(req, timeout=300) as r, open(tmp, "wb") as f:
+            while chunk := r.read(1 << 16):
+                f.write(chunk)
+        return tmp
+
+    def _build_asn(self):
+        gz = self._download(ASN_URL, DATA_DIR / "ip2asn.tsv.gz")
+        new = DATA_DIR / "asn.db.new"
+        new.unlink(missing_ok=True)
+        c = sqlite3.connect(new)
+        c.execute("CREATE TABLE ranges(start BLOB PRIMARY KEY, end BLOB, asn INTEGER) WITHOUT ROWID")
+        c.execute("CREATE TABLE names(asn INTEGER PRIMARY KEY, name TEXT, cc TEXT)")
+        names, rows = {}, []
+        with gzip.open(gz, "rt", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                p = line.rstrip("\n").split("\t")
+                if len(p) < 5 or p[2] == "0":
+                    continue
+                try:
+                    rows.append((_key16(p[0]), _key16(p[1]), int(p[2])))
+                except ValueError:
+                    continue
+                names[int(p[2])] = (p[4], p[3].lower() if len(p[3]) == 2 else "??")
+                if len(rows) >= 50000:
+                    c.executemany("INSERT OR REPLACE INTO ranges VALUES(?,?,?)", rows)
+                    rows = []
+        c.executemany("INSERT OR REPLACE INTO ranges VALUES(?,?,?)", rows)
+        c.executemany("INSERT INTO names VALUES(?,?,?)", [(a, n, cc) for a, (n, cc) in names.items()])
+        c.commit()
+        c.close()
+        gz.unlink()
+        if self.con:
+            self.con.close()
+            self.con = None
+        os.replace(new, self.asn_db)
+
+    def _asn_outdated(self):
+        if not self.asn_db.exists() or time.time() - self.asn_db.stat().st_mtime > REFRESH_EVERY:
+            return True
+        c = sqlite3.connect(self.asn_db)
+        cols = {r[1] for r in c.execute("PRAGMA table_info(names)")}
+        c.close()
+        return "cc" not in cols  # built by an older version
+
+    def refresh(self):
+        """Download missing or week-old lists. Runs inside the collector loop."""
+        if time.time() < self.next_check:
+            return
+        self.next_check = time.time() + 6 * 3600
+        stale = lambda p: not p.exists() or time.time() - p.stat().st_mtime > REFRESH_EVERY
+        try:
+            if self._asn_outdated():
+                log("downloading ISP database from iptoasn.com ...")
+                self._build_asn()
+                log("ISP database ready")
+            for url, name in ((VPN_URL, "vpn-ipv4.txt"), (DC_URL, "datacenter-ipv4.txt")):
+                dest = DATA_DIR / name
+                if stale(dest):
+                    os.replace(self._download(url, dest), dest)
+        except Exception as e:
+            log("could not update ISP/VPN lists:", e)
+        try:
+            v, d = DATA_DIR / "vpn-ipv4.txt", DATA_DIR / "datacenter-ipv4.txt"
+            self.vpn = _ranges(v) if v.exists() else ([], [])
+            self.dc = _ranges(d) if d.exists() else ([], [])
+        except Exception as e:
+            log("could not read VPN lists:", e)
+        self.cache.clear()
+
+    @staticmethod
+    def _in(ranges, n):
+        starts, ends = ranges
+        i = bisect.bisect_right(starts, n) - 1
+        return i >= 0 and n <= ends[i]
+
+    def lookup(self, ip):
+        """-> (asn key, ISP name, kind, country code of the network)"""
+        if ip in self.cache:
+            return self.cache[ip]
+        asn, name, cc = "?", "Unknown", "??"
+        try:
+            if self.con is None and self.asn_db.exists():
+                self.con = sqlite3.connect(self.asn_db, check_same_thread=False)
+            if self.con:
+                k = _key16(ip)
+                r = self.con.execute("SELECT end, asn FROM ranges WHERE start <= ? ORDER BY start DESC LIMIT 1",
+                                     (k,)).fetchone()
+                if r and k <= r[0]:
+                    asn = str(r[1])
+                    raw, cc = self.con.execute("SELECT name, cc FROM names WHERE asn = ?", (r[1],)).fetchone()
+                    name = raw.split(" - ", 1)[1] if " - " in raw else raw
+        except (ValueError, sqlite3.Error, TypeError):
+            pass
+        try:
+            a = ipaddress.ip_address(ip.split("%")[0])
+        except ValueError:
+            a = None
+        n = int(a) if a and a.version == 4 else None
+        if n is not None and self._in(self.vpn, n):
+            kind = "vpn"
+        elif n is not None and self._in(self.dc, n):
+            kind = "dc"
+        elif VPN_WORDS.search(name):
+            kind = "vpn"
+        elif DC_WORDS.search(name):
+            kind = "dc"
+        else:
+            kind = "home" if asn != "?" else "?"
+        if len(self.cache) > 50000:
+            self.cache.clear()
+        self.cache[ip] = (asn, name, kind, cc or "??")
+        return self.cache[ip]
+
+
+# ---------------------------------------------------------------- peer properties
+def peer_source(flags):
+    f = set((flags or "").split())
+    if "L" in f:
+        return "lsd"
+    if "H" in f:
+        return "dht"
+    if "X" in f:
+        return "pex"
+    if "I" in f:
+        return "incoming"
+    return "tracker"
+
+
+SOURCE_NAMES = {"tracker": "Tracker", "dht": "DHT", "pex": "PEX (from other peers)",
+                "lsd": "Local network (LSD)", "incoming": "Incoming (they connected to you)"}
+
+# peer-ID prefix -> client family
+ID_FAMILY = {"qB": "qBittorrent", "TR": "Transmission", "DE": "Deluge", "UT": "μTorrent", "UW": "μTorrent",
+             "UM": "μTorrent", "BT": "BitTorrent", "AZ": "Vuze", "BI": "BiglyBT", "LT": "libtorrent",
+             "lt": "rTorrent", "BC": "BitComet", "TX": "Tixati", "KT": "KTorrent", "PI": "PicoTorrent",
+             "FD": "Free Download Manager", "WW": "WebTorrent", "FL": "Folx", "XL": "Xunlei",
+             "SD": "Xunlei (Thunder)", "XF": "Xfplay", "QD": "QQDownload", "BN": "Baidu Netdisk"}
+LEECH_IDS = {"XL", "SD", "XF", "QD", "BN"}
+LEECH_WORDS = re.compile(r"xunlei|thunder|xfplay|qqdownload|baidu|dandanplay|offline download", re.I)
+NAME_ALIASES = {"azureus": "Vuze", "vuze": "Vuze", "µtorrent": "μTorrent", "utorrent": "μTorrent",
+                "μtorrent": "μTorrent"}
+# families whose name and peer-ID should agree (libtorrent-based names are excluded: many clients report it)
+CHECKED = {"qbittorrent", "transmission", "deluge", "μtorrent", "bittorrent", "vuze", "biglybt"}
+
+
+def peer_client(name, peer_id):
+    """-> (dim key, flag) where flag is None, 'leech' or 'spoofed'."""
+    name = (name or "").strip()
+    fam = re.sub(r"[\s/]*v?\d[\w.\-]*$", "", name).strip() or ""
+    fam = re.sub(r"\s*\(.*\)$", "", fam) or fam
+    fam = NAME_ALIASES.get(fam.lower(), fam)
+    pid = (peer_id or "")
+    idf = ID_FAMILY.get(pid[1:3]) if pid.startswith("-") and len(pid) >= 3 else None
+    if not fam or fam.lower().startswith("unknown"):
+        # qBittorrent writes "Unknown [<raw peer ID>]" when it can't read the ID: one group, not one per peer
+        fam = idf or "Unknown"
+    if (pid[1:3] in LEECH_IDS) or LEECH_WORDS.search(name):
+        return (idf if idf and pid[1:3] in LEECH_IDS else fam), "leech"
+    if idf and fam.lower() in CHECKED and idf.lower() in CHECKED and fam.lower() != idf.lower():
+        return f"{fam} (fake – really {idf})", "spoofed"
+    return fam, None
+
+
+def tracker_host(url):
+    if not url:
+        return "(no working tracker)"
+    return urllib.parse.urlparse(url).hostname or url
+
+
+# ---------------------------------------------------------------- collector
+class QBT:
+    def __init__(self):
+        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        self.logged_in = False
+
+    def login(self):
+        user, pw = os.environ.get("QBT_USER"), os.environ.get("QBT_PASS")
+        if not user:
+            return
+        data = urllib.parse.urlencode({"username": user, "password": pw or ""}).encode()
+        req = urllib.request.Request(QBT_URL + "/api/v2/auth/login", data=data, headers={"Referer": QBT_URL})
+        self.opener.open(req, timeout=15).read()
+        self.logged_in = True
+
+    def post(self, path, **data):
+        req = urllib.request.Request(QBT_URL + "/api/v2/" + path, data=urllib.parse.urlencode(data).encode())
+        try:
+            return self.opener.open(req, timeout=60).read()
+        except urllib.error.HTTPError as e:
+            if e.code == 403 and not self.logged_in:
+                self.login()
+                return self.opener.open(req, timeout=60).read()
+            raise
+
+    def get(self, path, **params):
+        url = QBT_URL + "/api/v2/" + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        try:
+            return json.load(self.opener.open(url, timeout=30))
+        except urllib.error.HTTPError as e:
+            if e.code == 403 and not self.logged_in:
+                self.login()
+                return json.load(self.opener.open(url, timeout=30))
+            raise
+
+
+def _country_names():
+    try:
+        return {c["cc"]: c["name"] for c in json.loads((HERE / "world.json").read_text())["countries"]}
+    except (OSError, ValueError, KeyError):
+        return {}
+
+
+COUNTRY_NAMES = _country_names()
+
+
+class Sampler:
+    """Light checks between the 30-second collections: the speed every 1.5 s (a 300-byte request) and the number of
+    connected peers every 10 s (qBittorrent then sends only what changed). Each value is weighted by the seconds it
+    stands for, so averages stay right. The collector writes the results to the database every 30 seconds."""
+
+    def __init__(self):
+        self.qbt = QBT()
+        self.lock = threading.Lock()
+        self.speed, self.peers = {}, {}   # hour -> running totals
+        self.rid, self.tor = 0, {}        # sync/maindata state: hash -> [connected seeds, connected leechers]
+        self.next_peers = 0
+
+    @staticmethod
+    def peak(a, key, v, now):
+        if v > a[key]:
+            a[key], a[key + "_at"] = v, now
+
+    def sample_speed(self, now):
+        info = self.qbt.get("transfer/info")
+        up, dl, lim = info.get("up_info_speed", 0), info.get("dl_info_speed", 0), info.get("up_rate_limit", 0)
+        w = SPEED_EVERY
+        with self.lock:
+            a = self.speed.setdefault(now - now % 3600, {"secs": 0, "up_sum": 0, "dl_sum": 0, "limited": 0, "at_limit": 0,
+                                                         "up_max": -1, "dl_max": -1, "tot_max": -1, "up_limit": 0})
+            a["secs"] += w
+            a["up_sum"] += up * w
+            a["dl_sum"] += dl * w
+            a["limited"] += w if lim else 0
+            a["at_limit"] += w if lim and up >= 0.9 * lim else 0
+            a["up_limit"] = lim
+            self.peak(a, "up_max", up, now)
+            self.peak(a, "dl_max", dl, now)
+            self.peak(a, "tot_max", up + dl, now)
+
+    def sample_peers(self, now):
+        d = self.qbt.get("sync/maindata", rid=self.rid)
+        self.rid = d.get("rid", 0)
+        if d.get("full_update"):
+            self.tor = {}
+        for h, t in (d.get("torrents") or {}).items():
+            cur = self.tor.setdefault(h, [0, 0])
+            cur[0] = t.get("num_seeds", cur[0])
+            cur[1] = t.get("num_leechs", cur[1])
+        for h in d.get("torrents_removed") or []:
+            self.tor.pop(h, None)
+        n = sum(max(0, a) + max(0, b) for a, b in self.tor.values())
+        with self.lock:
+            a = self.peers.setdefault(now - now % 3600, {"secs": 0, "sum": 0, "peers_max": -1})
+            a["secs"] += PEERS_EVERY
+            a["sum"] += n * PEERS_EVERY
+            self.peak(a, "peers_max", n, now)
+
+    def flush(self, con):
+        with self.lock:
+            speed, self.speed = self.speed, {}
+            peers, self.peers = self.peers, {}
+        for hour, a in speed.items():
+            con.execute(
+                "INSERT INTO speed_hour(hour, samples, up_sum, up_max, dl_sum, dl_max, limited, at_limit, up_limit, "
+                "tot_max, up_max_at, dl_max_at, tot_max_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(hour) DO UPDATE "
+                "SET samples=samples+excluded.samples, up_sum=up_sum+excluded.up_sum, dl_sum=dl_sum+excluded.dl_sum, "
+                "up_max_at=CASE WHEN excluded.up_max > up_max THEN excluded.up_max_at ELSE up_max_at END, "
+                "up_max=MAX(up_max, excluded.up_max), "
+                "dl_max_at=CASE WHEN excluded.dl_max > dl_max THEN excluded.dl_max_at ELSE dl_max_at END, "
+                "dl_max=MAX(dl_max, excluded.dl_max), "
+                "tot_max_at=CASE WHEN excluded.tot_max > COALESCE(tot_max, 0) THEN excluded.tot_max_at ELSE tot_max_at END, "
+                "tot_max=MAX(COALESCE(tot_max, 0), excluded.tot_max), "
+                "limited=limited+excluded.limited, at_limit=at_limit+excluded.at_limit, up_limit=excluded.up_limit",
+                (hour, a["secs"], a["up_sum"], a["up_max"], a["dl_sum"], a["dl_max"], a["limited"], a["at_limit"],
+                 a["up_limit"], a["tot_max"], a.get("up_max_at"), a.get("dl_max_at"), a.get("tot_max_at")))
+        for hour, a in peers.items():
+            con.execute(
+                "INSERT INTO peers_hour VALUES(?,?,?,?,?) ON CONFLICT(hour) DO UPDATE SET samples=samples+excluded.samples, "
+                "peers_sum=peers_sum+excluded.peers_sum, "
+                "peers_max_at=CASE WHEN excluded.peers_max > peers_max THEN excluded.peers_max_at ELSE peers_max_at END, "
+                "peers_max=MAX(peers_max, excluded.peers_max)",
+                (hour, a["secs"], a["sum"], a["peers_max"], a.get("peers_max_at")))
+
+    def run(self):
+        while True:
+            t0 = int(time.time() * 1000) / 1000
+            try:
+                self.sample_speed(int(t0))
+                if t0 >= self.next_peers:
+                    self.next_peers = t0 + PEERS_EVERY
+                    self.sample_peers(int(t0))
+            except Exception:    # qBittorrent not running: the 30-second collection logs and records that
+                self.rid = 0
+                time.sleep(5)
+            time.sleep(max(0.05, SPEED_EVERY - (time.time() - t0)))
+
+
+class Collector:
+    def __init__(self, sampler=None):
+        self.sampler = sampler
+        self.qbt = QBT()
+        self.ipinfo = IPInfo()
+        self.prev = {}        # hash -> (uploaded, downloaded, seeding_time, wasted)
+        self.peers = {}       # hash -> {peer_key: (uploaded, downloaded)}
+        self.last_tick = None
+        self.session_up = None
+        self.blk_id = -1
+        self.next_trackers = 0
+        self.next_disk = 0
+        self.save_path = None
+        self.torrent_hosts = {}  # hash -> tracker host (for the tracker poll)
+        con = db()
+        migrate(con)
+        now = str(int(time.time()))
+        for k in ("since", "uptime_since", "v3_since", "detail_since"):
+            con.execute("INSERT OR IGNORE INTO meta VALUES(?, ?)", (k, now))
+        for r in con.execute("SELECT hash, uploaded, downloaded, seeding_time, total_wasted FROM torrents"):
+            self.prev[r["hash"]] = (r["uploaded"], r["downloaded"], r["seeding_time"], r["total_wasted"])
+        con.commit()
+        con.close()
+
+    # -- uptime ------------------------------------------------------------
+    def credit_uptime(self, now, state):
+        """Add the time since the last check to `state`. Long gaps mean the computer slept: not counted."""
+        last, self.last_tick = self.last_tick, now
+        if last is None:
+            return
+        secs = now - last
+        if secs > INTERVAL * 3:
+            secs = INTERVAL
+        hour = now - now % 3600
+        con = db()
+        with con:
+            con.execute(f"INSERT INTO uptime_hour(hour, {state}) VALUES(?, ?) "
+                        f"ON CONFLICT(hour) DO UPDATE SET {state} = {state} + excluded.{state}", (hour, secs))
+        con.close()
+
+    # -- blocked connections (IP filter) ------------------------------------
+    def collect_blocked(self, con):
+        events = self.qbt.get("log/peers", last_known_id=self.blk_id)
+        if not events:
+            return
+        last_ts = int(meta_get(con, "blocked_ts", 0))
+        rows, ips = {}, set()
+        for e in events:
+            self.blk_id = max(self.blk_id, e.get("id", -1))
+            ts = int(e.get("timestamp", 0))
+            if ts > 1e11:   # some versions log milliseconds
+                ts //= 1000
+            if not e.get("blocked") or ts <= last_ts:
+                continue
+            cc = self.ipinfo.lookup(e.get("ip", ""))[3]
+            k = (ts - ts % 3600, cc)
+            rows[k] = rows.get(k, 0) + 1
+            ips.add((ts - ts % 86400, e.get("ip", "")))
+        new_ts = max([last_ts] + [int(e.get("timestamp", 0)) // (1000 if e.get("timestamp", 0) > 1e11 else 1)
+                                  for e in events])
+        con.executemany("INSERT INTO blocked_hour VALUES(?,?,?) ON CONFLICT(hour,cc) DO UPDATE SET n=n+excluded.n",
+                        [(h, cc, n) for (h, cc), n in rows.items()])
+        con.executemany("INSERT OR IGNORE INTO blocked_ip_day VALUES(?,?)", list(ips))
+        meta_set(con, "blocked_ts", new_ts)
+
+    # -- trackers ------------------------------------------------------------
+    def collect_trackers(self, torrents, now):
+        hour = now - now % 3600
+        counts, latest = {}, {}
+        for t in torrents:
+            try:
+                trs = self.qbt.get("torrents/trackers", hash=t["hash"])
+            except Exception:
+                continue
+            for tr in trs:
+                url = tr.get("url", "")
+                if url.startswith("**"):
+                    continue  # DHT / PeX / LSD pseudo-entries
+                host = tracker_host(url)
+                st = tr.get("status")
+                c = counts.setdefault(host, [0, 0, 0])
+                l = latest.setdefault(host, {"torrents": set(), "working": 0, "failing": 0, "msg": "", "seeds": 0,
+                                             "leeches": 0})
+                l["torrents"].add(t["hash"])
+                if st == 2:
+                    c[0] += 1
+                    l["working"] += 1
+                    l["seeds"] += max(0, tr.get("num_seeds", 0))
+                    l["leeches"] += max(0, tr.get("num_leeches", 0))
+                elif st == 4:
+                    c[1] += 1
+                    l["failing"] += 1
+                    if tr.get("msg"):
+                        l["msg"] = tr["msg"]
+                else:
+                    c[2] += 1
+        con = db()
+        with con:
+            con.executemany(
+                "INSERT INTO tracker_hour VALUES(?,?,?,?,?) ON CONFLICT(hour,host) DO UPDATE SET "
+                "working=working+excluded.working, failing=failing+excluded.failing, other=other+excluded.other",
+                [(hour, h, *c) for h, c in counts.items()])
+            con.execute("DELETE FROM tracker_now")
+            con.executemany("INSERT INTO tracker_now VALUES(?,?,?,?,?,?,?,?)",
+                            [(h, len(l["torrents"]), l["working"], l["failing"], l["msg"], l["seeds"], l["leeches"], now)
+                             for h, l in latest.items()])
+        con.close()
+
+    # -- disk ------------------------------------------------------------------
+    def collect_disk(self, now):
+        if not self.save_path:
+            self.save_path = self.qbt.get("app/preferences").get("save_path")
+        try:
+            du = shutil.disk_usage(self.save_path)
+        except OSError:
+            self.save_path = None
+            return
+        free, total = du.free, du.total
+        con = db()
+        with con:
+            con.execute("INSERT OR REPLACE INTO disk_hour VALUES(?,?,?,?)", (now - now % 3600, free, total,
+                                                                             self.save_path))
+            # low-disk warning, at most once a day
+            days = disk_forecast(con)
+            low = total and free / total < 0.05
+            if (low or (days is not None and days < 14)) and now - int(meta_get(con, "disk_warned", 0)) > 86400:
+                meta_set(con, "disk_warned", now)
+                why = f"only {fmt_bytes(free)} free" + (f", full in about {days:.0f} days" if days else "")
+                notify("qBittorrent: disk almost full", f"{self.save_path}: {why}")
+        con.close()
+
+    # -- main tick -------------------------------------------------------------
+    def tick(self):
+        now = int(time.time())
+        hour, day = now - now % 3600, now - now % 86400
+        try:
+            info = self.qbt.get("transfer/info")
+        except (urllib.error.URLError, ConnectionError, TimeoutError, OSError):
+            self.credit_uptime(now, "stopped")
+            raise
+        status = info.get("connection_status", "connected")
+        self.credit_uptime(now, status if status in ("connected", "firewalled", "disconnected") else "connected")
+        # qBittorrent restarted? its log ids start again from 0
+        if self.session_up is not None and info.get("up_info_data", 0) < self.session_up:
+            self.blk_id = -1
+        self.session_up = info.get("up_info_data", 0)
+
+        torrents = self.qbt.get("torrents/info")
+
+        t_rows, s_rows, dims, labels, td, cd = [], [], {}, {}, {}, {}
+
+        def add(dim, key, up=0, down=0, conns=0):
+            a = dims.setdefault((dim, key), [0, 0, 0])
+            a[0] += up
+            a[1] += down
+            a[2] += conns
+
+        def add_detail(h, keys, up=0, down=0, conns=0):
+            """Per-torrent and per-country breakdowns of one peer's share."""
+            cc = keys[0][1]
+            for dim, key in keys:
+                if dim in TD_DIMS and (up or down):
+                    a = td.setdefault((h, dim, key), [0, 0])
+                    a[0] += up
+                    a[1] += down
+                if dim in CD_DIMS:
+                    a = cd.setdefault((cc, dim, key), [0, 0, 0])
+                    a[0] += up
+                    a[1] += down
+                    a[2] += conns
+
+        live = set()
+        for t in torrents:
+            h = t["hash"]
+            live.add(h)
+            cur = (t["uploaded"], t["downloaded"], t["seeding_time"], t.get("total_wasted", 0))
+            p = self.prev.get(h)
+            du = dd = ds = dw = 0
+            if p:
+                du, dd, ds, dw = (max(0, c - o) if o is not None else 0 for c, o in zip(cur, p))
+            self.prev[h] = cur
+            if du or dd or dw:
+                t_rows.append((hour, h, du, dd, dw))
+            if du or dd:
+                host = tracker_host(t.get("tracker"))
+                add("tracker", host, du, dd)
+                labels[("tracker", host)] = (host, None)
+            if ds:
+                s_rows.append((day, h, ds))
+
+            if not (t["upspeed"] or t["dlspeed"] or du or dd):
+                self.peers.pop(h, None)
+                continue
+            try:
+                peers = self.qbt.get("sync/torrentPeers", hash=h).get("peers", {})
+            except Exception:
+                continue
+            first = h not in self.peers
+            old = self.peers.get(h, {})
+            new, plist = {}, []
+            for key, pr in peers.items():
+                cu, cdn = pr.get("uploaded", 0), pr.get("downloaded", 0)
+                ip = pr.get("ip") or key.rsplit(":", 1)[0].strip("[]")
+                cc = (pr.get("country_code") or "??").lower()
+                asn, isp, kind, net_cc = self.ipinfo.lookup(ip)
+                if cc == "??" and net_cc not in ("??", "", None, "None"):
+                    cc = net_cc.lower()   # qBittorrent didn't know: use the country the IP's network is registered in
+                    labels[("country", cc)] = (COUNTRY_NAMES.get(cc, cc.upper()), None)
+                src = peer_source(pr.get("flags"))
+                client, cflag = peer_client(pr.get("client"), pr.get("peer_id_client"))
+                keys = (("country", cc), ("isp", asn), ("kind", kind), ("source", src), ("client", client))
+                if pr.get("country") or ("country", cc) not in labels:
+                    labels[("country", cc)] = (pr.get("country") or COUNTRY_NAMES.get(cc, "Unknown"), None)
+                labels[("isp", asn)] = (isp, kind)
+                labels[("kind", kind)] = (KIND_NAMES[kind], None)
+                labels[("source", src)] = (SOURCE_NAMES[src], None)
+                labels[("client", client)] = (client, cflag)
+                known = not first and key in old
+                if not first and not known:
+                    for k in keys:
+                        add(*k, conns=1)  # a newly seen connection
+                    add_detail(h, keys, conns=1)
+                mu = max(0, cu - old[key][0]) if known else 0
+                md = max(0, cdn - old[key][1]) if known else 0
+                plist.append((keys, mu, md, pr.get("up_speed", 0), pr.get("dl_speed", 0)))
+                new[key] = (cu, cdn, keys, pr.get("up_speed", 0), pr.get("dl_speed", 0))
+            # peers seen at the last check that are gone now: they may have taken data before leaving
+            gone = [v for k, v in old.items() if k not in new]
+            self.peers[h] = new
+            # The torrent's own counters are the truth. Peers still connected get what their own counters moved;
+            # what's left went to peers that disconnected since the last check (split by their last speed).
+            # Without either, current speeds decide; only if nothing at all fits is it "unknown".
+            for idx, total in ((0, du), (1, dd)):
+                if not total:
+                    continue
+                moved = [p[1 + idx] for p in plist]
+                msum = sum(moved)
+                if gone and msum < total:
+                    gw = [g[3 + idx] for g in gone]
+                    gw = gw if sum(gw) else [1] * len(gone)
+                    rest, gsum = total - msum, sum(gw)
+                    for g, w in zip(gone, gw):
+                        if w:
+                            share = round(rest * w / gsum)
+                            for k in g[2]:
+                                add(*k, **{("up", "down")[idx]: share})
+                            add_detail(h, g[2], **{("up", "down")[idx]: share})
+                    total = msum
+                    if not total:
+                        continue
+                weights = moved if msum else [p[3 + idx] for p in plist]
+                wsum = sum(weights)
+                if not wsum:
+                    unknown = (("country", "??"), ("isp", "?"), ("kind", "?"), ("source", "?"), ("client", "Unknown"))
+                    for k in unknown:
+                        add(*k, **{("up", "down")[idx]: total})
+                        labels[k] = ("Unknown", None)
+                    add_detail(h, unknown, **{("up", "down")[idx]: total})
+                    continue
+                for p, w in zip(plist, weights):
+                    if w:
+                        share = round(total * w / wsum)
+                        for k in p[0]:
+                            add(*k, **{("up", "down")[idx]: share})
+                        add_detail(h, p[0], **{("up", "down")[idx]: share})
+        for h in list(self.peers):
+            if h not in live:
+                del self.peers[h]
+
+        con = db()
+        with con:
+            con.executemany(
+                "INSERT INTO torrent_hour(hour, hash, up, down, wasted) VALUES(?,?,?,?,?) ON CONFLICT(hour,hash) "
+                "DO UPDATE SET up=up+excluded.up, down=down+excluded.down, wasted=wasted+excluded.wasted", t_rows)
+            con.executemany(
+                "INSERT INTO seed_day VALUES(?,?,?) ON CONFLICT(day,hash) DO UPDATE SET seed=seed+excluded.seed",
+                s_rows)
+            con.executemany(
+                "INSERT INTO dim_hour VALUES(?,?,?,?,?,?) ON CONFLICT(hour,dim,key) DO UPDATE SET "
+                "up=up+excluded.up, down=down+excluded.down, conns=conns+excluded.conns",
+                [(hour, d, k, u, dn, c) for (d, k), (u, dn, c) in dims.items()])
+            con.executemany(
+                "INSERT INTO td_day VALUES(?,?,?,?,?,?) ON CONFLICT(day,hash,dim,key) DO UPDATE SET "
+                "up=up+excluded.up, down=down+excluded.down", [(day, *k, u, d) for k, (u, d) in td.items()])
+            con.executemany(
+                "INSERT INTO cd_day VALUES(?,?,?,?,?,?,?) ON CONFLICT(day,cc,dim,key) DO UPDATE SET "
+                "up=up+excluded.up, down=down+excluded.down, conns=conns+excluded.conns",
+                [(day, *k, u, d, c) for k, (u, d, c) in cd.items()])
+            con.executemany("INSERT OR REPLACE INTO labels VALUES(?,?,?,?)",
+                            [(d, k, n, e) for (d, k), (n, e) in labels.items()])
+            if self.sampler:
+                self.sampler.flush(con)
+            con.executemany(
+                "INSERT OR REPLACE INTO torrents(hash, name, size, added_on, uploaded, downloaded, seeding_time, "
+                "ratio, state, last_seen, category, tags, last_activity, num_complete, num_incomplete, "
+                "total_wasted, tracker) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(t["hash"], t["name"], t["size"], t["added_on"], t["uploaded"], t["downloaded"],
+                  t["seeding_time"], t["ratio"], t["state"], now, t.get("category", ""), t.get("tags", ""),
+                  t.get("last_activity", 0), t.get("num_complete", -1), t.get("num_incomplete", -1),
+                  t.get("total_wasted", 0), tracker_host(t.get("tracker")) if t.get("tracker") else "")
+                 for t in torrents])
+            con.execute("DELETE FROM torrents WHERE last_seen < ?", (now - 3600,))  # removed from qBittorrent
+            meta_set(con, "last_ok", now)
+            try:
+                self.collect_blocked(con)
+            except Exception as e:
+                log("blocked-peer log failed:", e)
+        con.close()
+
+        if now >= self.next_disk:
+            self.next_disk = now + DISK_EVERY
+            try:
+                self.collect_disk(now)
+            except Exception as e:
+                log("disk check failed:", e)
+        if now >= self.next_trackers:
+            self.next_trackers = now + TRACKER_EVERY
+            try:
+                self.collect_trackers(torrents, now)
+            except Exception as e:
+                log("tracker check failed:", e)
+
+    def weekly_summary(self):
+        lt = time.localtime()
+        week = time.strftime("%G-W%V", lt)
+        con = db()
+        sent = meta_get(con, "weekly_sent")
+        if sent is None:  # first run: start with next Monday
+            meta_set(con, "weekly_sent", week)
+            con.commit()
+        con.close()
+        if sent is None or sent == week or lt.tm_wday != 0 or lt.tm_hour < 9:
+            return
+        title, text = summary_text()
+        notify(title, text)
+        con = db()
+        with con:
+            meta_set(con, "weekly_sent", week)
+        con.close()
+
+    def run(self):
+        while True:
+            self.ipinfo.refresh()
+            try:
+                self.tick()
+            except Exception as e:  # qBittorrent closed, network hiccup, ...
+                log("collect failed:", e)
+            try:
+                self.weekly_summary()
+            except Exception as e:
+                log("weekly summary failed:", e)
+            time.sleep(INTERVAL)
+
+
+# ---------------------------------------------------------------- queries
+PERIODS = {"day": 1, "week": 7, "month": 30, "year": 365}
+
+
+def fmt_bytes(n):
+    n = float(n or 0)
+    for u in ("B", "KB", "MB", "GB", "TB"):
+        if n < 1024 or u == "TB":
+            return f"{n:.0f} {u}" if u == "B" else f"{n:.1f} {u}"
+        n /= 1024
+
+
+def disk_forecast(con):
+    """Days until the disk is full at the trend of the last 7 days, or None if not shrinking."""
+    now = time.time()
+    pts = con.execute("SELECT hour, free FROM disk_hour WHERE hour >= ? ORDER BY hour", (now - 7 * 86400,)).fetchall()
+    if len(pts) < 6 or pts[-1][0] - pts[0][0] < 12 * 3600:
+        return None
+    n = len(pts)
+    mx = sum(p[0] for p in pts) / n
+    my = sum(p[1] for p in pts) / n
+    sxx = sum((p[0] - mx) ** 2 for p in pts)
+    slope = sum((p[0] - mx) * (p[1] - my) for p in pts) / sxx if sxx else 0
+    if slope >= 0:
+        return None
+    return pts[-1][1] / (-slope * 86400)
+
+
+def qbt_started():
+    """Start time of the running qBittorrent process, or None."""
+    if IS_WIN:
+        try:
+            out = subprocess.run(
+                ["powershell", "-NoProfile", "-NonInteractive", "-Command",
+                 "(Get-Process qbittorrent -ErrorAction SilentlyContinue | Select-Object -First 1)"
+                 ".StartTime.ToUniversalTime().ToString('o')"],
+                capture_output=True, text=True, timeout=15,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
+            if not out:
+                return None
+            from datetime import datetime
+            return int(datetime.fromisoformat(out[:19] + "+00:00").timestamp())
+        except Exception:
+            return None
+    try:
+        out = subprocess.run(["ps", "-axo", "lstart=,comm="], capture_output=True, text=True, timeout=5,
+                             env={"LC_ALL": "C", "PATH": "/bin:/usr/bin"}).stdout
+    except Exception:
+        return None
+    for line in out.splitlines():
+        name = line.lower().rstrip().rsplit("/", 1)[-1].split()[-1] if line.strip() else ""
+        if name in ("qbittorrent", "qbittorrent-nox"):
+            try:
+                return int(time.mktime(time.strptime(" ".join(line.split()[:5]), "%a %b %d %H:%M:%S %Y")))
+            except ValueError:
+                return None
+    return None
+
+
+class Range:
+    """The time window a request asks for: a named period or from/to (unix seconds)."""
+
+    def __init__(self, q, since):
+        now = int(time.time())
+        self.now = now
+        period = q.get("period", "week")
+        if q.get("from") and q.get("to"):
+            self.start = max(0, int(q["from"]))
+            self.end = max(self.start + 3600, min(now, int(q["to"])))
+            self.period = "custom"
+        else:
+            self.period = period if period in PERIODS or period == "all" else "week"
+            self.start = since if self.period == "all" else now - PERIODS[self.period] * 86400
+            self.end = now
+        self.span = self.end - self.start
+        self.hourly = self.span <= 2.1 * 86400
+        self.h0 = self.start - self.start % 3600          # first hour bucket
+        self.d0 = self.start - self.start % 86400         # first day bucket
+        self.fmt = "%Y-%m-%d %H:00" if self.hourly else "%Y-%m-%d"
+
+    def labels(self, fmt=None, hourly=None):
+        fmt = fmt or self.fmt
+        hourly = self.hourly if hourly is None else hourly
+        out, t = [], self.start
+        while t <= self.end:
+            b = time.strftime(fmt, time.localtime(t))
+            if not out or out[-1] != b:
+                out.append(b)
+            t += 3600 if hourly else 3 * 3600
+        return out
+
+
+def torrent_filter(q):
+    """SQL condition on a table's `hash` column for a category / tag / tracker filter."""
+    f = q.get("f", "")
+    kind, _, val = f.partition(":")
+    if kind == "cat":
+        return " AND hash IN (SELECT hash FROM torrents WHERE category = ?)", [val]
+    if kind == "tag":
+        return " AND hash IN (SELECT hash FROM torrents WHERE ', ' || tags || ', ' LIKE ?)", [f"%, {val}, %"]
+    if kind == "tracker":
+        return " AND hash IN (SELECT hash FROM torrents WHERE tracker = ?)", [val]
+    return "", []
+
+
+def bucketed(con, r, sql_select, table, where, args, key_cols=("up", "down")):
+    """Sum `key_cols` per local-time bucket of the range; fills empty buckets with 0."""
+    got = {x["b"]: x for x in con.execute(
+        f"SELECT strftime('{r.fmt}', hour, 'unixepoch', 'localtime') b, {sql_select} FROM {table} "
+        f"WHERE hour >= ? AND hour <= ?{where} GROUP BY b", [r.h0, r.end] + list(args))}
+    return [{"b": b, **{k: (got[b][k] or 0) if b in got else 0 for k in key_cols}} for b in r.labels()]
+
+
+def stats(q):
+    con = db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    since = int(meta.get("since", time.time()))
+    r = Range(q, since)
+    now = r.now
+    fsql, fargs = torrent_filter(q)
+    out = {"period": r.period, "start": r.start, "end": r.end, "hourly": r.hourly, "since": since,
+           "last_ok": int(meta.get("last_ok", 0)), "now": now, "qbt_started": qbt_started(),
+           "detail_since": int(meta.get("detail_since", now)), "filtered": bool(fsql)}
+    H = [r.h0, r.end]
+
+    # -- transfer totals, chart, and the same totals for the previous period of equal length -----
+    def totals(a, b):
+        x = con.execute(f"SELECT SUM(up) up, SUM(down) down, SUM(wasted) wasted, COUNT(DISTINCT hash) n "
+                        f"FROM torrent_hour WHERE hour >= ? AND hour < ?{fsql}", [a, b] + fargs).fetchone()
+        return {k: x[k] or 0 for k in ("up", "down", "wasted", "n")}
+    out["totals"] = totals(r.h0, r.end + 1)
+    if r.period == "all" and not fsql:
+        x = con.execute("SELECT SUM(uploaded) up, SUM(downloaded) down, SUM(total_wasted) wasted, COUNT(*) n "
+                        "FROM torrents").fetchone()
+        out["totals"] = {k: x[k] or 0 for k in ("up", "down", "wasted", "n")}
+    out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "torrent_hour", fsql, fargs)
+    prev = None
+    if r.period != "all":
+        p0, p1 = r.h0 - r.span, r.h0
+        if p0 >= since - 3600:   # only compare when the previous period was recorded
+            prev = totals(p0, p1)
+            x = con.execute("SELECT SUM(up_sum) * 1.0 / SUM(samples) FROM speed_hour WHERE hour >= ? AND hour < ?",
+                            (p0, p1)).fetchone()
+            prev["avg_up"] = x[0]  # None when speed was not sampled then
+            prev["blocked"] = con.execute("SELECT SUM(n) FROM blocked_hour WHERE hour >= ? AND hour < ?",
+                                          (p0, p1)).fetchone()[0] or 0
+    out["prev"] = prev
+
+    # -- every torrent, with its numbers for the range (the page filters, searches and sorts) -------
+    per = {x["hash"]: x for x in con.execute(
+        "SELECT hash, SUM(up) up, SUM(down) down, SUM(wasted) wasted FROM torrent_hour WHERE hour >= ? AND hour <= ? "
+        "GROUP BY hash", H)}
+    seed = {x["hash"]: x["seed"] for x in con.execute(
+        "SELECT hash, SUM(seed) seed FROM seed_day WHERE day >= ? AND day <= ? GROUP BY hash", (r.d0, r.end))}
+    out["torrents"] = []
+    for t in con.execute("SELECT * FROM torrents"):
+        p = per.get(t["hash"])
+        out["torrents"].append({
+            "hash": t["hash"], "name": t["name"], "size": t["size"], "cat": t["category"] or "", "tags": t["tags"] or "",
+            "up": p["up"] if p else 0, "down": p["down"] if p else 0, "wasted": p["wasted"] if p else 0,
+            "seed": seed.get(t["hash"], 0), "up_all": t["uploaded"], "down_all": t["downloaded"],
+            "seed_all": t["seeding_time"], "ratio": t["ratio"], "wasted_all": t["total_wasted"] or 0,
+            "last_activity": t["last_activity"] or 0, "added_on": t["added_on"], "seeds": t["num_complete"],
+            "leeches": t["num_incomplete"], "state": t["state"], "tracker": t["tracker"] or ""})
+
+    # -- peer properties --------------------------------------------------------------------------
+    def dim(name, order, limit):
+        return [dict(x) for x in con.execute(
+            "SELECT h.key, COALESCE(l.name, h.key) name, l.extra, SUM(h.up) up, SUM(h.down) down, "
+            "SUM(h.conns) conns FROM dim_hour h LEFT JOIN labels l ON l.dim = h.dim AND l.key = h.key "
+            f"WHERE h.dim = ? AND h.hour >= ? AND h.hour <= ? GROUP BY h.key HAVING {order} > 0 "
+            f"ORDER BY {order} DESC LIMIT ?", (name, *H, limit))]
+
+    out["dims"] = {}
+    for name in ("country", "isp"):
+        out["dims"][name] = {"up": dim(name, "SUM(h.up)", 15), "down": dim(name, "SUM(h.down)", 15)}
+    for name in ("kind", "source", "tracker", "client"):
+        out["dims"][name] = {"all": dim(name, "SUM(h.up) + SUM(h.down) + SUM(h.conns)", 60)}
+    out["dims"]["country"]["map"] = dim("country", "SUM(h.up) + SUM(h.down) + SUM(h.conns)", 400)
+    out["dim_totals"] = {x["dim"]: {"up": x["up"], "down": x["down"], "conns": x["conns"]} for x in con.execute(
+        "SELECT dim, SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE hour >= ? AND hour <= ? "
+        "GROUP BY dim", H)}
+
+    # -- IP filter ------------------------------------------------------------------------------------
+    bs = bucketed(con, r, "SUM(n) n", "blocked_hour", "", [], ("n",))
+    out["blocked"] = {
+        "series": bs, "total": sum(x["n"] for x in bs),
+        "ips": con.execute("SELECT COUNT(DISTINCT ip) FROM blocked_ip_day WHERE day >= ? AND day <= ?",
+                           (r.d0, r.end)).fetchone()[0],
+        "countries": [dict(x) for x in con.execute(
+            "SELECT b.cc, SUM(b.n) n, COALESCE(l.name, b.cc) name FROM blocked_hour b LEFT JOIN labels l "
+            "ON l.dim = 'country' AND l.key = b.cc WHERE b.hour >= ? AND b.hour <= ? GROUP BY b.cc ORDER BY n DESC",
+            H)],
+        "since": con.execute("SELECT MIN(hour) FROM blocked_hour").fetchone()[0]}
+
+    # -- speed ----------------------------------------------------------------------------------------
+    x = con.execute("SELECT SUM(samples) n, SUM(up_sum) us, MAX(up_max) um, SUM(dl_sum) ds, MAX(dl_max) dm, "
+                    "SUM(limited) lim, SUM(at_limit) atl FROM speed_hour WHERE hour >= ? AND hour <= ?", H).fetchone()
+    peak = con.execute("SELECT hour, up_max_at FROM speed_hour WHERE hour >= ? AND hour <= ? ORDER BY up_max DESC "
+                       "LIMIT 1", H).fetchone()
+    dpeak = con.execute("SELECT hour, dl_max_at FROM speed_hour WHERE hour >= ? AND hour <= ? AND dl_max > 0 "
+                        "ORDER BY dl_max DESC LIMIT 1", H).fetchone()
+    cur = con.execute("SELECT up_limit FROM speed_hour ORDER BY hour DESC LIMIT 1").fetchone()
+    sp = bucketed(con, r, "SUM(up_sum) * 1.0 / SUM(samples) avg, MAX(up_max) peak", "speed_hour", "", [],
+                  ("avg", "peak"))
+    out["speed"] = {
+        "avg_up": (x["us"] or 0) / x["n"] if x["n"] else 0, "peak_up": x["um"] or 0, "peak_at": peak[0] if peak else None,
+        "peak_exact": peak[1] if peak else None, "peak_dl_at": dpeak[1] or dpeak[0] if dpeak else None,
+        "peak_dl_exact": bool(dpeak and dpeak[1]),
+        "avg_dl": (x["ds"] or 0) / x["n"] if x["n"] else 0, "peak_dl": x["dm"] or 0,
+        "at_limit_share": (x["atl"] or 0) / x["lim"] if x["lim"] else None,
+        "limit_now": cur[0] if cur else 0, "series": sp}
+
+    # -- busiest times (weekday x hour, local time) ------------------------------------------------------
+    out["heatmap"] = [dict(x) for x in con.execute(
+        "SELECT CAST(strftime('%w', hour, 'unixepoch', 'localtime') AS INTEGER) wd, "
+        "CAST(strftime('%H', hour, 'unixepoch', 'localtime') AS INTEGER) h, SUM(up) up, SUM(down) down, "
+        f"COUNT(DISTINCT hour) hours FROM torrent_hour WHERE hour >= ? AND hour <= ?{fsql} GROUP BY wd, h",
+        H + fargs)]
+
+    # -- trackers ----------------------------------------------------------------------------------------
+    hist = {x["host"]: dict(x) for x in con.execute(
+        "SELECT host, SUM(working) working, SUM(failing) failing FROM tracker_hour WHERE hour >= ? AND hour <= ? "
+        "GROUP BY host", H)}
+    out["trackers"] = []
+    for x in con.execute("SELECT * FROM tracker_now ORDER BY (working + failing > 0) DESC, torrents DESC"):
+        h = hist.get(x["host"], {})
+        polls = (h.get("working") or 0) + (h.get("failing") or 0)
+        out["trackers"].append({**dict(x), "ok_share": (h.get("working") or 0) / polls if polls else None})
+
+    # -- disk --------------------------------------------------------------------------------------------
+    d = con.execute("SELECT free, total, path FROM disk_hour ORDER BY hour DESC LIMIT 1").fetchone()
+    dfmt = "%Y-%m-%d %H:00" if r.span <= 8 * 86400 else "%Y-%m-%d"
+    out["disk"] = {
+        "free": d["free"] if d else None, "total": d["total"] if d else None, "path": d["path"] if d else None,
+        "forecast_days": disk_forecast(con), "hourly": r.span <= 8 * 86400,
+        "series": [dict(x) for x in con.execute(
+            f"SELECT strftime('{dfmt}', hour, 'unixepoch', 'localtime') b, MIN(free) free FROM disk_hour "
+            "WHERE hour >= ? AND hour <= ? GROUP BY b ORDER BY b", H)]}
+
+    # -- uptime ------------------------------------------------------------------------------------------
+    up_since = int(meta.get("uptime_since", since))
+    w0 = max(r.start, up_since)
+    uh = r.span <= 8 * 86400
+    ufmt = "%Y-%m-%d %H:00" if uh else "%Y-%m-%d"
+    got = {x["b"]: x for x in con.execute(
+        f"SELECT strftime('{ufmt}', hour, 'unixepoch', 'localtime') b, SUM(connected) c, SUM(firewalled) f, "
+        "SUM(disconnected) d, SUM(stopped) s FROM uptime_hour WHERE hour >= ? AND hour <= ? GROUP BY b",
+        (w0 - w0 % 3600, r.end))}
+    timeline, t = [], w0 - (w0 % 3600 if uh else 0)
+    while t <= r.end:
+        b = time.strftime(ufmt, time.localtime(t))
+        if not timeline or timeline[-1]["b"] != b:
+            x = got.get(b)
+            if uh:
+                b0 = t - t % 3600
+                b1 = b0 + 3600
+            else:
+                lt = time.localtime(t)
+                b0 = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday, 0, 0, 0, 0, 0, -1)))
+                b1 = int(time.mktime((lt.tm_year, lt.tm_mon, lt.tm_mday + 1, 0, 0, 0, 0, 0, -1)))
+            span = max(0, min(b1, r.end) - max(b0, up_since))
+            vals = {k: (x[k[0]] or 0) if x else 0 for k in ("connected", "firewalled", "disconnected", "stopped")}
+            vals["off"] = max(0, span - sum(vals.values()))
+            timeline.append({"b": b, **vals})
+        t += 3600 if uh else 3 * 3600
+    tot = {k: sum(x[k] for x in timeline) for k in ("connected", "firewalled", "disconnected", "stopped", "off")}
+    out["uptime"] = {"totals": tot, "timeline": timeline, "hourly": uh, "since": up_since}
+
+    out["records"] = records(con, fsql, fargs)
+    out["categories"] = sorted({t["cat"] for t in out["torrents"] if t["cat"]})
+    out["tags"] = sorted({x.strip() for t in out["torrents"] for x in t["tags"].split(",") if x.strip()})
+    out["tracker_hosts"] = sorted({t["tracker"] for t in out["torrents"] if t["tracker"]})
+    con.close()
+    return out
+
+
+# ---------------------------------------------------------------- detail panels
+def _labelled(con, rows, dim):
+    names = {x["key"]: (x["name"], x["extra"]) for x in con.execute(
+        "SELECT key, name, extra FROM labels WHERE dim = ?", (dim,))}
+    return [{**dict(x), "name": names.get(x["key"], (x["key"], None))[0], "extra": names.get(x["key"], (0, None))[1]}
+            for x in rows]
+
+
+def torrent_detail(q, qbt):
+    h = q.get("hash", "")
+    con = db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    r = Range(q, int(meta.get("since", time.time())))
+    t = con.execute("SELECT * FROM torrents WHERE hash = ?", (h,)).fetchone()
+    if not t:
+        con.close()
+        return None
+    out = {"torrent": dict(t), "detail_since": int(meta.get("detail_since", r.now)), "hourly": r.hourly,
+           "start": r.start, "end": r.end}
+    out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "torrent_hour", " AND hash = ?", [h])
+    out["seed"] = con.execute("SELECT SUM(seed) FROM seed_day WHERE hash = ? AND day >= ? AND day <= ?",
+                              (h, r.d0, r.end)).fetchone()[0] or 0
+    for dim in TD_DIMS:
+        out[dim] = _labelled(con, con.execute(
+            "SELECT key, SUM(up) up, SUM(down) down FROM td_day WHERE hash = ? AND dim = ? AND day >= ? AND day <= ? "
+            "GROUP BY key ORDER BY SUM(up) + SUM(down) DESC LIMIT 15", (h, dim, r.d0, r.end)), dim)
+    con.close()
+    # live state straight from qBittorrent
+    try:
+        info = qbt.get("torrents/info", hashes=h)
+        out["live"] = info[0] if info else None
+        out["props"] = qbt.get("torrents/properties", hash=h)
+        out["trackers"] = [{"host": tracker_host(x["url"]), "url_is_pseudo": x["url"].startswith("**"),
+                            "status": x.get("status"), "msg": x.get("msg", ""), "seeds": x.get("num_seeds", -1),
+                            "leeches": x.get("num_leeches", -1), "peers": x.get("num_peers", -1)}
+                           for x in qbt.get("torrents/trackers", hash=h) if not x["url"].startswith("**")]
+        peers = qbt.get("sync/torrentPeers", hash=h).get("peers", {})
+        out["peers"] = [{"ip": p.get("ip"), "cc": (p.get("country_code") or "").lower(), "country": p.get("country"),
+                         "client": peer_client(p.get("client"), p.get("peer_id_client"))[0], "up_speed": p.get("up_speed", 0), "dl_speed": p.get("dl_speed", 0),
+                         "progress": p.get("progress", 0), "source": SOURCE_NAMES[peer_source(p.get("flags"))]}
+                        for p in peers.values()]
+    except Exception as e:
+        out["live_error"] = str(e)
+    return out
+
+
+def country_detail(q):
+    cc = q.get("cc", "").lower()
+    con = db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    r = Range(q, int(meta.get("since", time.time())))
+    name = con.execute("SELECT name FROM labels WHERE dim = 'country' AND key = ?", (cc,)).fetchone()
+    out = {"cc": cc, "name": name[0] if name else cc.upper(), "hourly": r.hourly, "start": r.start, "end": r.end,
+           "detail_since": int(meta.get("detail_since", r.now))}
+    x = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE dim = 'country' AND key = ? "
+                    "AND hour >= ? AND hour <= ?", (cc, r.h0, r.end)).fetchone()
+    out["totals"] = {k: x[k] or 0 for k in ("up", "down", "conns")}
+    out["all"] = dict(con.execute("SELECT SUM(up) up, SUM(down) down FROM dim_hour WHERE dim = 'country' "
+                                  "AND hour >= ? AND hour <= ?", (r.h0, r.end)).fetchone())
+    out["blocked"] = con.execute("SELECT SUM(n) FROM blocked_hour WHERE cc = ? AND hour >= ? AND hour <= ?",
+                                 (cc, r.h0, r.end)).fetchone()[0] or 0
+    out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "dim_hour", " AND dim = 'country' AND key = ?", [cc])
+    for dim in CD_DIMS:
+        out[dim] = _labelled(con, con.execute(
+            "SELECT key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE cc = ? AND dim = ? "
+            "AND day >= ? AND day <= ? GROUP BY key ORDER BY SUM(up) + SUM(down) + SUM(conns) DESC LIMIT 15",
+            (cc, dim, r.d0, r.end)), dim)
+    out["torrents"] = [dict(x) for x in con.execute(
+        "SELECT d.hash, t.name, SUM(d.up) up, SUM(d.down) down FROM td_day d JOIN torrents t USING(hash) "
+        "WHERE d.dim = 'country' AND d.key = ? AND d.day >= ? AND d.day <= ? GROUP BY d.hash "
+        "ORDER BY SUM(d.up) + SUM(d.down) DESC LIMIT 20", (cc, r.d0, r.end))]
+    con.close()
+    return out
+
+
+def isp_detail(q):
+    asn = q.get("asn", "")
+    con = db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    r = Range(q, int(meta.get("since", time.time())))
+    lab = con.execute("SELECT name, extra FROM labels WHERE dim = 'isp' AND key = ?", (asn,)).fetchone()
+    out = {"asn": asn, "name": lab[0] if lab else "Unknown", "kind": lab[1] if lab else None,
+           "kind_name": KIND_NAMES.get(lab[1] if lab else "?", "Unknown"), "hourly": r.hourly,
+           "start": r.start, "end": r.end, "detail_since": int(meta.get("detail_since", r.now))}
+    try:
+        a = sqlite3.connect(DATA_DIR / "asn.db")
+        x = a.execute("SELECT name, cc FROM names WHERE asn = ?", (int(asn),)).fetchone()
+        a.close()
+        if x:
+            out["as_name"], out["as_cc"] = x
+    except (ValueError, sqlite3.Error):
+        pass
+    x = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE dim = 'isp' AND key = ? "
+                    "AND hour >= ? AND hour <= ?", (asn, r.h0, r.end)).fetchone()
+    out["totals"] = {k: x[k] or 0 for k in ("up", "down", "conns")}
+    out["all"] = dict(con.execute("SELECT SUM(up) up, SUM(down) down FROM dim_hour WHERE dim = 'isp' "
+                                  "AND hour >= ? AND hour <= ?", (r.h0, r.end)).fetchone())
+    out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "dim_hour", " AND dim = 'isp' AND key = ?", [asn])
+    out["countries"] = _labelled(con, con.execute(
+        "SELECT cc key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE dim = 'isp' AND key = ? "
+        "AND day >= ? AND day <= ? GROUP BY cc ORDER BY SUM(up) + SUM(down) DESC LIMIT 10", (asn, r.d0, r.end)), "country")
+    out["torrents"] = [dict(x) for x in con.execute(
+        "SELECT d.hash, t.name, SUM(d.up) up, SUM(d.down) down FROM td_day d JOIN torrents t USING(hash) "
+        "WHERE d.dim = 'isp' AND d.key = ? AND d.day >= ? AND d.day <= ? GROUP BY d.hash "
+        "ORDER BY SUM(d.up) + SUM(d.down) DESC LIMIT 20", (asn, r.d0, r.end))]
+    con.close()
+    return out
+
+
+def live(qbt):
+    info = qbt.get("transfer/info")
+    act = qbt.get("torrents/info", filter="active")
+    return {"now": time.time(), "up": info.get("up_info_speed", 0), "down": info.get("dl_info_speed", 0),
+            "up_limit": info.get("up_rate_limit", 0), "down_limit": info.get("dl_rate_limit", 0),
+            "status": info.get("connection_status"), "dht": info.get("dht_nodes", 0),
+            "peers": sum(t.get("num_seeds", 0) + t.get("num_leechs", 0) for t in act),
+            "torrents": [{"hash": t["hash"], "name": t["name"], "up": t["upspeed"], "down": t["dlspeed"],
+                          "seeds": t.get("num_seeds", 0), "leeches": t.get("num_leechs", 0),
+                          "progress": t.get("progress", 0), "state": t.get("state"), "cat": t.get("category", ""),
+                          "ratio": t.get("ratio", 0)} for t in act]}
+
+
+# ---------------------------------------------------------------- hall of fame
+FAME_UNITS = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}
+
+
+def hall_of_fame(q):
+    """Top 100 days (or weeks / months) for each record, plus where the current one stands."""
+    unit = q.get("unit") if q.get("unit") in FAME_UNITS else "day"
+    fmt = FAME_UNITS[unit]
+    fsql, fargs = torrent_filter(q)
+    con = db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    now = int(time.time())
+    cur = time.strftime(fmt, time.localtime(now))
+    k = f"strftime('{fmt}', hour, 'unixepoch', 'localtime')"
+
+    def rank(sql, args=(), at=None):
+        # at: an SQL column with the moment the value happened (for peaks); SQLite takes it from the MAX() row
+        rows = [dict(x) for x in con.execute(sql.format(k=k, at=at or "NULL"), list(args))]
+        rows = [r for r in rows if r["v"]]
+        rows.sort(key=lambda r: -r["v"])
+        pos = next((i for i, r in enumerate(rows) if r["k"] == cur), None)
+        return {"top": rows[:100], "count": len(rows),
+                "current": {"rank": pos + 1, "v": rows[pos]["v"]} if pos is not None else None}
+
+    out = {"unit": unit, "current": cur, "now": now, "since": int(meta.get("since", now)),
+           "fame_since": int(meta.get("fame_since", now)), "filtered": bool(fsql)}
+    th = f"FROM torrent_hour WHERE 1{fsql} GROUP BY k"
+    out["upload"] = rank(f"SELECT {{k}} k, MIN(hour) t0, SUM(up) v {th}", fargs)
+    out["download"] = rank(f"SELECT {{k}} k, MIN(hour) t0, SUM(down) v {th}", fargs)
+    out["transfer"] = rank(f"SELECT {{k}} k, MIN(hour) t0, SUM(up) + SUM(down) v {th}", fargs)
+    out["torrents_active"] = rank(f"SELECT {{k}} k, MIN(hour) t0, COUNT(DISTINCT hash) v FROM torrent_hour "
+                                  f"WHERE up > 0{fsql} GROUP BY k", fargs)
+    out["peers_peak"] = rank("SELECT {k} k, hour t0, MAX(peers_max) v, {at} at, hour h FROM peers_hour GROUP BY k",
+                             at="peers_max_at")
+    out["peers_new"] = rank("SELECT {k} k, MIN(hour) t0, SUM(conns) v FROM dim_hour WHERE dim = 'kind' GROUP BY k")
+    out["countries"] = rank("SELECT {k} k, MIN(hour) t0, COUNT(DISTINCT key) v FROM dim_hour "
+                            "WHERE dim = 'country' AND up > 0 AND key != '??' GROUP BY k")
+    out["up_peak"] = rank("SELECT {k} k, hour t0, MAX(up_max) v, {at} at, hour h FROM speed_hour GROUP BY k",
+                          at="up_max_at")
+    out["dl_peak"] = rank("SELECT {k} k, hour t0, MAX(dl_max) v, {at} at, hour h FROM speed_hour GROUP BY k",
+                          at="dl_max_at")
+    out["tot_peak"] = rank("SELECT {k} k, hour t0, MAX(tot_max) v, {at} at, hour h FROM speed_hour GROUP BY k",
+                           at="tot_max_at")
+    # average speed only counts time qBittorrent was running; skip units with under an hour of samples
+    out["up_avg"] = rank("SELECT {k} k, MIN(hour) t0, SUM(up_sum) * 1.0 / SUM(samples) v, SUM(samples) n "
+                         "FROM speed_hour GROUP BY k HAVING SUM(samples) >= 3600")
+    out["blocked"] = rank("SELECT {k} k, MIN(hour) t0, SUM(n) v FROM blocked_hour GROUP BY k")
+    ft, fa = (fsql.replace(" AND hash", " WHERE hash"), fargs) if fsql else ("", [])
+    out["top_torrents"] = [dict(x) for x in con.execute(
+        f"SELECT hash, name, size, uploaded v, ratio FROM torrents{ft} ORDER BY uploaded DESC LIMIT 100", fa)]
+    out["top_ratio"] = [dict(x) for x in con.execute(
+        f"SELECT hash, name, size, uploaded, ratio v FROM torrents{ft}{' AND' if ft else ' WHERE'} size > 0 "
+        "ORDER BY ratio DESC LIMIT 100", fa)]
+    out["top_countries"] = [dict(x) for x in con.execute(
+        "SELECT h.key, COALESCE(l.name, h.key) name, SUM(h.up) v, SUM(h.conns) conns FROM dim_hour h "
+        "LEFT JOIN labels l ON l.dim = 'country' AND l.key = h.key WHERE h.dim = 'country' AND h.key != '??' "
+        "GROUP BY h.key HAVING SUM(h.up) > 0 ORDER BY v DESC LIMIT 100")]
+    con.close()
+    return out
+
+
+# ---------------------------------------------------------------- actions (change things in qBittorrent)
+HASH_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
+
+
+def do_action(body, qbt):
+    act = body.get("action")
+    hashes = [h for h in body.get("hashes", []) if isinstance(h, str) and HASH_RE.fullmatch(h)]
+    joined = "|".join(hashes)
+    if act in ("stop", "start", "delete", "set_torrent_up_limit") and not hashes:
+        raise ValueError("no torrents selected")
+    if act in ("stop", "start"):
+        try:
+            qbt.post(f"torrents/{act}", hashes=joined)
+        except urllib.error.HTTPError as e:   # qBittorrent 4.x calls these pause / resume
+            if e.code != 404:
+                raise
+            qbt.post("torrents/" + {"stop": "pause", "start": "resume"}[act], hashes=joined)
+    elif act == "delete":
+        files = bool(body.get("delete_files"))
+        qbt.post("torrents/delete", hashes=joined, deleteFiles="true" if files else "false")
+        con = db()
+        with con:
+            con.executemany("DELETE FROM torrents WHERE hash = ?", [(h,) for h in hashes])
+        con.close()
+    elif act == "set_up_limit":
+        qbt.post("transfer/setUploadLimit", limit=max(0, int(body.get("limit", 0))))
+    elif act == "set_torrent_up_limit":
+        qbt.post("torrents/setUploadLimit", hashes=joined, limit=max(0, int(body.get("limit", 0))))
+    else:
+        raise ValueError("unknown action")
+    log("action:", act, f"{len(hashes)} torrent(s)" if hashes else "",
+        "with files" if act == "delete" and body.get("delete_files") else "",
+        f"limit={body.get('limit')}" if "limit" in body else "")
+    return {"ok": True, "count": len(hashes)}
+
+
+def records(con, fsql="", fargs=()):
+    """All-time bests from the recorded history (not limited to the selected period)."""
+    out = {}
+    day = con.execute(f"SELECT date(hour, 'unixepoch', 'localtime') d, SUM(up) v FROM torrent_hour WHERE 1{fsql} "
+                      "GROUP BY d ORDER BY v DESC LIMIT 1", list(fargs)).fetchone()
+    out["best_day"] = dict(day) if day else None
+    hr = con.execute(f"SELECT hour, SUM(up) v FROM torrent_hour WHERE 1{fsql} GROUP BY hour ORDER BY v DESC LIMIT 1",
+                     list(fargs)).fetchone()
+    out["best_hour"] = dict(hr) if hr else None
+    wk = con.execute(f"SELECT strftime('%Y-%W', hour, 'unixepoch', 'localtime') w, MIN(hour) first, SUM(up) v "
+                     f"FROM torrent_hour WHERE 1{fsql} GROUP BY w ORDER BY v DESC LIMIT 1", list(fargs)).fetchone()
+    out["best_week"] = dict(wk) if wk else None
+    sp = con.execute("SELECT hour, up_max, up_max_at FROM speed_hour ORDER BY up_max DESC LIMIT 1").fetchone()
+    out["peak_speed"] = dict(sp) if sp else None
+    top = con.execute("SELECT hash, name, uploaded, ratio FROM torrents ORDER BY uploaded DESC LIMIT 1").fetchone()
+    out["top_torrent"] = dict(top) if top else None
+    ratio = con.execute("SELECT hash, name, ratio FROM torrents WHERE size > 0 ORDER BY ratio DESC LIMIT 1").fetchone()
+    out["top_ratio"] = dict(ratio) if ratio else None
+    # longest run of consecutive days with any upload
+    days = [r[0] for r in con.execute(f"SELECT DISTINCT date(hour, 'unixepoch', 'localtime') d FROM torrent_hour "
+                                      f"WHERE up > 0{fsql} ORDER BY d", list(fargs))]
+    best = cur = 0
+    prev = None
+    for d in days:
+        t = time.mktime(time.strptime(d, "%Y-%m-%d"))
+        cur = cur + 1 if prev is not None and round((t - prev) / 86400) == 1 else 1
+        best, prev = max(best, cur), t
+    today = time.strftime("%Y-%m-%d")
+    out["streak_best"] = best
+    out["streak_now"] = cur if days and days[-1] == today else 0
+    country = con.execute("SELECT h.key, COALESCE(l.name, h.key) name, SUM(h.up) v FROM dim_hour h LEFT JOIN labels l "
+                          "ON l.dim = h.dim AND l.key = h.key WHERE h.dim = 'country' AND h.key NOT IN ('??') "
+                          "GROUP BY h.key ORDER BY v DESC LIMIT 1").fetchone()
+    out["top_country"] = dict(country) if country else None
+    return out
+
+
+def summary_text():
+    """Text of the weekly summary notification: the last 7 days vs the 7 before."""
+    con = db()
+    now = int(time.time())
+    a, b = now - 7 * 86400, now - 14 * 86400
+    this = con.execute("SELECT SUM(up), SUM(down) FROM torrent_hour WHERE hour >= ?", (a - a % 3600,)).fetchone()
+    last = con.execute("SELECT SUM(up) FROM torrent_hour WHERE hour >= ? AND hour < ?",
+                       (b - b % 3600, a - a % 3600)).fetchone()
+    top = con.execute("SELECT t.name, SUM(h.up) v FROM torrent_hour h JOIN torrents t USING(hash) WHERE h.hour >= ? "
+                      "GROUP BY h.hash ORDER BY v DESC LIMIT 1", (a - a % 3600,)).fetchone()
+    cty = con.execute("SELECT COALESCE(l.name, h.key), SUM(h.up) v FROM dim_hour h LEFT JOIN labels l ON l.dim = h.dim "
+                      "AND l.key = h.key WHERE h.dim = 'country' AND h.hour >= ? AND h.key != '??' GROUP BY h.key "
+                      "ORDER BY v DESC LIMIT 1", (a - a % 3600,)).fetchone()
+    u = con.execute("SELECT SUM(connected + firewalled + disconnected), SUM(stopped) FROM uptime_hour WHERE hour >= ?",
+                    (a - a % 3600,)).fetchone()
+    window = now - max(a, int(meta_get(con, "uptime_since", a)))
+    con.close()
+    up, down = this[0] or 0, this[1] or 0
+    change = ""
+    if last[0]:
+        pct = (up - last[0]) / last[0] * 100
+        change = f" ({'+' if pct >= 0 else ''}{pct:.0f}% vs the week before)"
+    parts = [f"Uploaded {fmt_bytes(up)}{change}, downloaded {fmt_bytes(down)}."]
+    if top:
+        parts.append(f"Top torrent: {top[0][:60]}.")
+    if cty:
+        parts.append(f"Top country: {cty[0]}.")
+    if u[0] and window > 0:
+        span = ("the week" if window >= 7 * 86400 - 3600 else f"the last {window / 86400:.1f} days"
+                if window >= 86400 else "the last hour" if window < 5400 else f"the last {round(window / 3600)} hours")
+        parts.append(f"qBittorrent ran {min(100, u[0] / window * 100):.0f}% of {span}.")
+    return "qBittorrent: your week", " ".join(parts)
+
+
+# ---------------------------------------------------------------- web server
+SERVER_QBT = QBT()
+ALLOWED_HOSTS = {f"localhost:{PORT}", f"127.0.0.1:{PORT}", f"[::1]:{PORT}"}   # may change things
+def local_name():
+    """This computer's name on the home network, without .local (macOS: its Bonjour name)."""
+    if IS_MAC:
+        try:
+            name = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True,
+                                  timeout=5).stdout.strip()
+            if name:
+                return name.lower()
+        except Exception:
+            pass
+    return (socket.gethostname() or platform.node()).split(".")[0].lower()
+
+
+HOST_NAME = local_name()
+
+
+def lan_host_ok(host):
+    """Hosts other devices at home may use to read the dashboard: this computer's IP address or its .local name.
+    Domain names are refused, so a website can't point its own name at this server (DNS rebinding)."""
+    name, _, port = host.rpartition(":")
+    if port != str(PORT):
+        return False
+    name = name.strip("[]").lower()
+    if HOST_NAME and name == HOST_NAME + ".local":
+        return True
+    try:
+        return ipaddress.ip_address(name).is_private
+    except ValueError:
+        return False
+
+
+class Handler(BaseHTTPRequestHandler):
+    def is_local(self):
+        """The request comes from this computer itself (only then may it change anything)."""
+        return (ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:")).is_loopback
+                and self.headers.get("Host", "") in ALLOWED_HOSTS)
+
+    def host_ok(self):
+        # Reading is allowed from this computer and from devices on the home network, by IP or .local name.
+        # Other host names are refused, so websites can't reach this server through DNS rebinding.
+        client = ipaddress.ip_address(self.client_address[0].removeprefix("::ffff:"))
+        if not (client.is_private or client.is_loopback or client.is_link_local):
+            return False
+        host = self.headers.get("Host", "")
+        return host in ALLOWED_HOSTS or lan_host_ok(host)
+
+    def do_GET(self):
+        if not self.host_ok():
+            return self.send(403, "text/plain", b"forbidden")
+        u = urllib.parse.urlparse(self.path)
+        q = {k: v[0] for k, v in urllib.parse.parse_qs(u.query).items()}
+        try:
+            if u.path == "/":
+                return self.send(200, "text/html; charset=utf-8", (HERE / "dashboard.html").read_bytes())
+            if u.path == "/world.json":
+                return self.send(200, "application/json", (HERE / "world.json").read_bytes(), cache=True)
+            routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
+                      "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
+                      "/api/live": lambda: live(SERVER_QBT), "/api/fame": lambda: hall_of_fame(q)}
+            if u.path not in routes:
+                return self.send(404, "text/plain", b"not found")
+            res = routes[u.path]()
+            if res is None:
+                return self.send(404, "text/plain", b"not found")
+            if u.path == "/api/stats":
+                res["can_act"] = self.is_local()   # other devices get a read-only page
+            self.send(200, "application/json", json.dumps(res).encode())
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            self.send(502, "application/json", json.dumps({"error": f"qBittorrent not reachable: {e}"}).encode())
+
+    def do_POST(self):
+        # Only the dashboard itself may change things: same host, same origin, and a custom header that
+        # other websites can't send without the browser asking this server first (which it never allows).
+        origin = self.headers.get("Origin")
+        if (not self.is_local() or self.headers.get("X-QBT-Stats") != "1"
+                or (origin and urllib.parse.urlparse(origin).netloc not in ALLOWED_HOSTS)):
+            return self.send(403, "text/plain", b"forbidden")
+        try:
+            n = min(int(self.headers.get("Content-Length", 0)), 1 << 20)
+            body = json.loads(self.rfile.read(n) or b"{}")
+            if self.path == "/api/send-summary":
+                title, text = summary_text()
+                notify(title, text)
+                res = {"title": title, "text": text}
+            elif self.path == "/api/action":
+                res = do_action(body, SERVER_QBT)
+            else:
+                return self.send(404, "text/plain", b"not found")
+            self.send(200, "application/json", json.dumps(res).encode())
+        except (ValueError, KeyError) as e:
+            self.send(400, "application/json", json.dumps({"error": str(e)}).encode())
+        except urllib.error.HTTPError as e:
+            self.send(502, "application/json", json.dumps({"error": f"qBittorrent refused: HTTP {e.code}"}).encode())
+        except (urllib.error.URLError, ConnectionError, OSError) as e:
+            self.send(502, "application/json", json.dumps({"error": f"qBittorrent not reachable: {e}"}).encode())
+
+    def send(self, code, ctype, body, cache=False):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Cache-Control", "max-age=86400" if cache else "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def main():
+    sampler = Sampler()
+    c = Collector(sampler)
+    threading.Thread(target=c.run, daemon=True).start()
+    threading.Thread(target=sampler.run, daemon=True).start()
+    # home network can read; only this computer can act
+    srv = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), Handler)
+    lan = f"  (also http://{HOST_NAME}.local:{PORT} at home, read-only)" if LAN else ""
+    print(f"qBittorrent stats: http://localhost:{PORT}{lan}  data: {DATA_DIR}", flush=True)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+
+
+if __name__ == "__main__":
+    main()

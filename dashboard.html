@@ -1,0 +1,1690 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>qBittorrent stats</title>
+<script>try { const t = localStorage.getItem("qbt-stats-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
+<style>
+:root {
+  color-scheme: light;
+  --surface-0: #f6f6f4; --surface-1: #ffffff; --border: #e3e3e0;
+  --text-primary: #191919; --text-secondary: #666666; --grid: #ececec;
+  --up: #257de0; --down: #f47230; --aqua: #00b894; --violet: #6a4ce2;
+  --st-connected: #0aac23; --st-firewalled: #fbb315; --st-disconnected: #f18a59; --st-stopped: #dc3c3d; --st-off: #c9c9c6;
+  --map-empty: #e4e4e0; --map-stroke: #ffffff; --ocean: #f0f3f7; --danger: #dc3c3d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+    --up: #338ced; --down: #e76624; --aqua: #00a888; --violet: #9887ef;
+    --st-off: #3a3a3a; --map-empty: #2e2e2e; --map-stroke: #191919; --ocean: #151a20; --danger: #f0605f;
+  }
+}
+:root[data-easter="wicked"] {
+  color-scheme: dark;
+  --surface-0: #0c2116; --surface-1: #133222; --border: #2b5c3f; --text-primary: #fdeef5; --text-secondary: #d3aec2;
+  --grid: #1f4a33; --up: #ff6fae; --down: #6fdc8c; --aqua: #f9b8d6; --violet: #c79bff; --danger: #ff8a8a;
+  --map-empty: #1d3d2a; --map-stroke: #133222; --ocean: #0f281b; --st-off: #2b4a37;
+}
+:root[data-easter="wicked"] nav.seg button[aria-pressed="true"] { background: linear-gradient(90deg, #3fae5f, #ff6fae); }
+:root[data-easter="wicked"] h1::after { content: " 🌷"; }
+.tulip { position: fixed; top: -40px; z-index: 70; pointer-events: none; font-size: 26px; animation: fall linear forwards; }
+@keyframes fall { to { transform: translateY(110vh) rotate(var(--r)); opacity: .15; } }
+@media (prefers-reduced-motion: reduce) { .tulip { display: none; } }
+:root[data-theme="dark"] {
+    color-scheme: dark;
+    --surface-0: #111111; --surface-1: #191919; --border: #2c2c2c;
+    --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
+    --up: #338ced; --down: #e76624; --aqua: #00a888; --violet: #9887ef;
+    --st-off: #3a3a3a; --map-empty: #2e2e2e; --map-stroke: #191919; --ocean: #151a20; --danger: #f0605f;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--surface-0); color: var(--text-primary);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+main { max-width: 1180px; margin: 0 auto; padding: 0 20px 90px; }
+header { position: sticky; top: 0; z-index: 5; background: var(--surface-0); padding: 18px 0 12px; margin-bottom: 6px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; border-bottom: 1px solid var(--border); }
+h1 { font-size: 20px; margin: 0; font-weight: 650; }
+h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
+h2 .sub { font-weight: 400; }
+.status { color: var(--text-secondary); font-size: 12px; width: 100%; }
+.status.bad { color: var(--danger); }
+.seg { display: inline-flex; flex-wrap: wrap; background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 3px; }
+.seg button { border: 0; background: none; color: var(--text-secondary); font: inherit; padding: 5px 11px;
+  border-radius: 6px; cursor: pointer; }
+.seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+nav.seg button[aria-pressed="true"] { background: var(--up); color: #fff; }
+select, .btn, input[type=search], input[type=date], input[type=number] { font: inherit; color: var(--text-primary);
+  background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+select, .btn { cursor: pointer; }
+.btn:hover { border-color: var(--text-secondary); }
+.btn:disabled { opacity: .5; cursor: default; }
+.btn.danger { color: var(--danger); }
+.btn.danger:hover { border-color: var(--danger); }
+.btn.primary { background: var(--up); border-color: var(--up); color: #fff; }
+.btn.small { padding: 3px 8px; font-size: 12px; }
+#search { width: 190px; }
+#range { display: inline-flex; align-items: center; gap: 6px; color: var(--text-secondary); }
+.spacer { flex: 1; }
+.card { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 16px; overflow-x: auto; }
+.board { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-top: 12px; }
+.board > [data-card] { grid-column: span 2; min-width: 0; position: relative; }
+.board > [data-card].half { grid-column: span 1; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+.tiles.t3 { grid-template-columns: repeat(3, 1fr); }
+.tile .label { color: var(--text-secondary); font-size: 12px; }
+.tile .value { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; margin-top: 2px; }
+.tile .key { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.delta { font-size: 12px; color: var(--text-secondary); margin-top: 2px; font-variant-numeric: tabular-nums; }
+.delta b { color: var(--text-primary); font-weight: 600; }
+.mini-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; margin-bottom: 14px; }
+.mini-tiles .value { font-size: 21px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.sub { color: var(--text-secondary); font-size: 12px; font-variant-numeric: tabular-nums; }
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.grid2 > * { min-width: 0; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; color: var(--text-secondary); font-size: 12px; margin: -4px 0 8px; }
+.legend i { display: inline-block; width: 12px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.legend .hint2 { margin-left: auto; }
+.legend .sq, .sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
+.chart { position: relative; }
+.chart svg { display: block; width: 100%; overflow: visible; }
+.chart .hit.brushable { cursor: crosshair; }
+.chart .brush { fill: var(--up); opacity: .14; }
+.tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
+  border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); white-space: nowrap; display: none; }
+.tip b { display: block; margin-bottom: 3px; }
+.tip td { white-space: nowrap !important; min-width: 0 !important; }
+.tip i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 6px; }
+table.sortable th:not(.nosort) { cursor: pointer; user-select: none; }
+table.sortable th:hover, table.sortable th:focus-visible { color: var(--text-primary); }
+table.sortable th:not(.nosort)::after { content: "↕"; opacity: 0; margin-left: 4px; font-size: 10px; }
+table.sortable th:not(.nosort):hover::after { opacity: .5; }
+table.sortable th.asc::after { content: "▲"; opacity: 1; }
+table.sortable th.desc::after { content: "▼"; opacity: 1; }
+.more-btn { margin-top: 10px; font-size: 12px; padding: 5px 10px; }
+.bars { list-style: none; margin: 0; padding: 0; }
+.bars li { display: grid; grid-template-columns: 170px 1fr 110px; align-items: center; gap: 10px; padding: 4px 0; }
+.bars .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bars .bar { height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
+.bars .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
+.bars .num strong { color: var(--text-primary); font-weight: 600; }
+table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+th, td { padding: 7px 8px; border-bottom: 1px solid var(--border); text-align: right; white-space: nowrap; }
+th { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+th:first-child, td:first-child, th.selc + th, td.selc + td { text-align: left; white-space: normal; word-break: break-word; min-width: 160px; }
+th.selc, td.selc { width: 30px; min-width: 0 !important; padding-right: 0; text-align: left; }
+tr:last-child td { border-bottom: 0; }
+tr.picked td { background: color-mix(in srgb, var(--up) 8%, transparent); }
+td .cellbar { display: inline-block; height: 8px; border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
+input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--up); vertical-align: middle; cursor: pointer; }
+.empty { color: var(--text-secondary); padding: 12px 0; }
+.note { color: var(--text-secondary); font-size: 12px; margin: 10px 0 0; }
+.banner { background: var(--surface-1); border: 1px dashed var(--border); border-radius: 8px; padding: 8px 12px;
+  font-size: 12px; color: var(--text-secondary); margin-top: 12px; display: flex; flex-wrap: wrap; gap: 6px 12px; align-items: center; }
+.banner b { color: var(--text-primary); }
+details { margin-top: 10px; font-size: 12px; } summary { cursor: pointer; color: var(--text-secondary); }
+.badge { display: inline-block; font-size: 10px; line-height: 1; padding: 3px 5px; border-radius: 4px; margin-left: 6px;
+  border: 1px solid var(--border); color: var(--text-secondary); vertical-align: 1px; white-space: nowrap; text-decoration: none; }
+.badge.warn { border-color: var(--danger); color: var(--danger); }
+a.badge:hover { border-color: var(--up); color: var(--up); }
+a.lnk { color: inherit; text-decoration: none; }
+a.lnk:hover, a.lnk:focus-visible { color: var(--up); text-decoration: underline; }
+.ctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
+.records { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 20px; }
+.records > div { min-width: 0; }
+.records .v { font-size: 17px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.records .n { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#strip { display: flex; gap: 2px; height: 46px; }
+#strip .col { flex: 1; display: flex; flex-direction: column-reverse; gap: 1px; min-width: 1px; }
+.strip-axis { display: flex; justify-content: space-between; color: var(--text-secondary); font-size: 11px; margin-top: 4px; }
+.heat { display: grid; grid-template-columns: 36px repeat(24, 1fr); gap: 2px; font-size: 11px; color: var(--text-secondary); min-width: 520px; }
+.heat .c { height: 22px; border-radius: 3px; }
+.heat .rl { align-self: center; }
+.heat .hl { text-align: center; }
+.ramp { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 11px; color: var(--text-secondary); margin-top: 10px; }
+.ramp .g { width: 160px; height: 8px; border-radius: 4px; }
+#map-wrap { position: relative; border-radius: 8px; overflow: hidden; background: var(--surface-0); touch-action: none; }
+#map { display: block; width: 100%; height: auto; cursor: grab; user-select: none; }
+#map.drag { cursor: grabbing; }
+#map path.ct { stroke: var(--map-stroke); stroke-width: .6; vector-effect: non-scaling-stroke; }
+#map path.ct:hover, #map circle.dot:hover { stroke: var(--text-primary); stroke-width: 1.5; }
+#map circle.dot { stroke: var(--map-stroke); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.zoom { position: absolute; right: 10px; top: 10px; display: flex; flex-direction: column; gap: 4px; }
+.zoom button { width: 32px; height: 32px; font-size: 18px; line-height: 1; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+.zoom button.r { font-size: 14px; }
+.hint { position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: var(--text-secondary); pointer-events: none; }
+.live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--st-connected); margin-right: 6px; animation: pulse 2s infinite; }
+@keyframes pulse { 50% { opacity: .3; } }
+
+/* detail drawer */
+#scrim { position: fixed; inset: 0; background: rgba(0,0,0,.28); z-index: 30; }
+#drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(640px, 100vw); background: var(--surface-0); z-index: 31;
+  border-left: 1px solid var(--border); box-shadow: -8px 0 30px rgba(0,0,0,.18); overflow-y: auto; padding: 18px 20px 60px; }
+#drawer .x { position: sticky; top: 0; float: right; z-index: 2; }
+#drawer h1 { font-size: 18px; word-break: break-word; margin-right: 50px; }
+#drawer .card { margin-top: 12px; }
+#drawer .kicker { color: var(--text-secondary); font-size: 12px; margin-bottom: 2px; }
+#drawer .bars li { grid-template-columns: 150px 1fr 100px; }
+#drawer .banner.cover { border-style: solid; border-color: var(--up); color: var(--text-primary); line-height: 1.5; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+
+/* selection, actions, dialogs, toasts */
+#actionbar { position: fixed; left: 50%; transform: translateX(-50%); bottom: 18px; z-index: 25; background: #262626;
+  color: #f4f4f4; border: 1px solid #444; border-radius: 12px; padding: 8px 10px 8px 16px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center;
+  box-shadow: 0 6px 24px rgba(0,0,0,.25); max-width: calc(100vw - 24px); }
+#actionbar .btn { background: transparent; color: #f4f4f4; border-color: #5a5a5a; }
+#actionbar .btn:hover { border-color: #aaa; }
+#actionbar .btn.danger { color: #ff8a8a; }
+#actionbar .n { margin-right: 6px; font-variant-numeric: tabular-nums; }
+#toasts { position: fixed; bottom: 82px; left: 50%; transform: translateX(-50%); z-index: 60; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.toast { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; font-size: 13px;
+  box-shadow: 0 4px 14px rgba(0,0,0,.18); display: flex; gap: 12px; align-items: center; }
+.toast.bad { border-color: var(--danger); color: var(--danger); }
+dialog { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); color: var(--text-primary); padding: 20px; width: min(500px, 92vw); }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog h2 { font-size: 16px; margin-bottom: 10px; }
+dialog ul { max-height: 190px; overflow: auto; padding-left: 18px; margin: 8px 0; font-size: 13px; }
+dialog .row { display: flex; justify-content: flex-end; gap: 8px; margin-top: 18px; }
+.warnbox { border: 1px solid var(--danger); color: var(--danger); border-radius: 8px; padding: 8px 10px; font-size: 12px; margin-top: 10px; }
+
+/* customize layout */
+.cz { display: none; }
+body.customizing .cz { display: flex; align-items: center; gap: 6px; margin: 0 0 10px; padding: 6px 8px; border-radius: 8px;
+  background: var(--surface-0); border: 1px dashed var(--border); font-size: 12px; color: var(--text-secondary); }
+body.customizing .board > [data-card] { cursor: grab; }
+body.customizing .plain > .cz { background: var(--surface-1); }
+.cz .t { flex: 1; font-weight: 600; color: var(--text-primary); }
+.cz .grip { cursor: grab; font-size: 14px; }
+.cz button { font: inherit; font-size: 12px; padding: 2px 8px; border-radius: 6px; border: 1px solid var(--border);
+  background: var(--surface-1); color: var(--text-primary); cursor: pointer; }
+.cz button.on { background: var(--up); border-color: var(--up); color: #fff; }
+[data-card].dragging { opacity: .4; }
+[data-card].over { outline: 2px solid var(--up); outline-offset: 2px; border-radius: 10px; }
+[data-card].is-hidden { display: none; }
+body.customizing [data-card].is-hidden { display: block; opacity: .45; }
+#pinned-head { margin: 14px 0 -4px; font-size: 12px; color: var(--text-secondary); }
+.fame-ctl { grid-column: span 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.fame-ctl .sub { flex: 1; min-width: 260px; }
+.fame-t th:first-child, .fame-t td:first-child { min-width: 0; width: 46px; text-align: right; white-space: nowrap; }
+.fame-t th:nth-child(2), .fame-t td:nth-child(2) { text-align: left; white-space: normal; word-break: break-word; min-width: 140px; }
+.fame-t td:first-child { font-size: 15px; }
+.fame-t tr:has(.badge.now) td { background: color-mix(in srgb, var(--up) 10%, transparent); }
+.badge.now { border-color: var(--up); color: var(--up); }
+.standing { font-size: 12px; color: var(--text-secondary); margin: -6px 0 10px; }
+.standing b { color: var(--text-primary); }
+.info { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; margin-left: 6px;
+  border-radius: 50%; border: 1px solid var(--text-secondary); color: var(--text-secondary); background: none; padding: 0;
+  font: italic 600 10px/1 Georgia, serif; cursor: help; vertical-align: 1px; }
+.info:hover, .info:focus-visible, .info.on { border-color: var(--up); color: var(--up); }
+.tip.wide { white-space: normal; max-width: 330px; line-height: 1.45; }
+body.readonly .act-only { display: none !important; }
+[hidden] { display: none !important; }
+@media (max-width: 860px) { .tiles, .tiles.t3 { grid-template-columns: 1fr 1fr; } .grid2, .records { grid-template-columns: 1fr; }
+  .board > [data-card].half { grid-column: span 2; } .bars li, #drawer .bars li { grid-template-columns: 110px 1fr 90px; } #search { width: 140px; } }
+@media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>qBittorrent stats</h1>
+    <nav class="seg" id="tabs" aria-label="Sections">
+      <button data-t="overview">Overview</button><button data-t="live">Live</button><button data-t="map">Map</button>
+      <button data-t="peers">Peers</button><button data-t="library">Library</button><button data-t="health">Health</button><button data-t="fame">Hall of Fame</button>
+    </nav>
+    <span class="spacer"></span>
+    <div class="seg" id="periods" role="group" aria-label="Period">
+      <button data-p="day">24 h</button><button data-p="week">7 days</button><button data-p="month">30 days</button>
+      <button data-p="year">365 days</button><button data-p="all">All</button><button data-p="custom">Custom</button>
+    </div>
+    <span id="range" hidden><input type="date" id="from" aria-label="From"> – <input type="date" id="to" aria-label="To (including)"></span>
+    <select id="filter" aria-label="Only torrents in a category, with a tag, or using a tracker"><option value="">All torrents</option></select>
+    <input type="search" id="search" placeholder="Search torrents" aria-label="Search torrents by name">
+    <select id="theme" aria-label="Color theme"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select>
+    <button class="btn" id="customize" aria-pressed="false">Customize</button>
+    <button class="btn" id="reset-layout" hidden>Reset layout</button>
+    <div class="status" id="status"></div>
+  </header>
+  <div class="banner" id="cz-note" hidden><span>Drag cards to reorder them, or use ↑ ↓. <b>Hide</b> takes a card off the page (hidden cards stay dimmed while you customize). <b>Pin to Overview</b> puts a card from another tab at the top of Overview. Your layout is saved in this browser.</span></div>
+  <div class="banner" id="filter-note" hidden></div>
+
+  <div id="pinned-wrap" hidden>
+    <div id="pinned-head">Pinned</div>
+    <div class="board" id="pinned"></div>
+  </div>
+
+  <!-- ============================== OVERVIEW -->
+  <div class="board" data-tab="overview">
+    <section class="plain" data-card="ov-tiles" data-title="Totals">
+      <div class="tiles">
+        <div class="card tile"><div class="label"><span class="key" style="background:var(--up)"></span>Uploaded</div><div class="value" id="t-up">–</div><div class="delta" id="t-up-d"></div></div>
+        <div class="card tile"><div class="label"><span class="key" style="background:var(--down)"></span>Downloaded</div><div class="value" id="t-down">–</div><div class="delta" id="t-down-d"></div></div>
+        <div class="card tile"><div class="label">Ratio (up ÷ down)</div><div class="value" id="t-ratio">–</div><div class="delta" id="t-ratio-d"></div></div>
+        <div class="card tile"><div class="label" id="t-n-label">Torrents with traffic</div><div class="value" id="t-n">–</div><div class="delta" id="t-n-d"></div></div>
+      </div>
+    </section>
+    <section class="card" data-card="ov-transfer" data-title="Transfer over time">
+      <h2>Transfer over time</h2>
+      <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span><span><i style="background:var(--down)"></i>Downloaded</span><span class="hint2">Drag across the chart to zoom in</span></div>
+      <div class="chart" id="transfer-chart"></div>
+      <details><summary>Show as table</summary><div id="series-table"></div></details>
+    </section>
+    <section class="card half" data-card="ov-speed" data-title="Upload speed">
+      <h2>Upload speed</h2>
+      <div class="mini-tiles">
+        <div><div class="sub">Average</div><div class="value" id="sp-avg">–</div><div class="delta" id="sp-avg-d"></div></div>
+        <div><div class="sub">Peak</div><div class="value" id="sp-peak">–</div><div class="sub" id="sp-peak-at"></div></div>
+        <div><div class="sub">Upload limit</div><div class="value" id="sp-lim">–</div><div class="sub" id="sp-lim-sub"></div>
+          <button class="btn small act-only" data-glimit style="margin-top:6px">Change…</button></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--up)"></i>Average</span><span><i style="background:var(--aqua)"></i>Peak</span></div>
+      <div class="chart" id="speed-chart"></div>
+    </section>
+    <section class="card half" data-card="ov-records" data-title="Records">
+      <h2>Records <span class="sub">(since recording began, except where noted)</span></h2>
+      <div class="records" id="records"></div>
+    </section>
+    <section class="card" data-card="ov-heat" data-title="Busiest times">
+      <h2>Busiest times <span class="sub">(average upload per hour, by weekday and hour of your local time)</span></h2>
+      <div id="heatmap"></div>
+    </section>
+    <section class="card half" data-card="ov-cat" data-title="By category"><h2>By category <span class="sub">(click one to filter the page)</span></h2><div id="cat-table"></div></section>
+    <section class="card half" data-card="ov-tag" data-title="By tag"><h2>By tag <span class="sub">(click one to filter the page)</span></h2><div id="tag-table"></div></section>
+    <section class="card" data-card="ov-summary" data-title="Weekly summary">
+      <h2>Weekly summary</h2>
+      <p class="sub" style="margin:0 0 10px">Every Monday after 9:00 you get a desktop notification with last week's upload, the change from the week before, the top torrent and country, and how much of the week qBittorrent ran. You'll also get a notification if the download disk is about to fill up.</p>
+      <span class="act-only"><button class="btn" id="send-summary">Send this week's summary now</button>
+      <span class="sub" id="summary-out" style="margin-left:10px"></span></span>
+    </section>
+  </div>
+
+  <!-- ============================== LIVE -->
+  <div class="board" data-tab="live">
+    <section class="plain" data-card="lv-tiles" data-title="Right now">
+      <div class="tiles">
+        <div class="card tile"><div class="label"><span class="key" style="background:var(--up)"></span>Upload speed</div><div class="value" id="lv-up">–</div><div class="delta" id="lv-status"></div></div>
+        <div class="card tile"><div class="label"><span class="key" style="background:var(--down)"></span>Download speed</div><div class="value" id="lv-down">–</div><div class="delta" id="lv-dlim"></div></div>
+        <div class="card tile"><div class="label">Upload limit</div><div class="value" id="lv-lim">–</div><div class="delta"><button class="btn small act-only" data-glimit>Change…</button></div></div>
+        <div class="card tile"><div class="label">Active torrents</div><div class="value" id="lv-n">–</div><div class="delta" id="lv-peers"></div></div>
+      </div>
+    </section>
+    <section class="card" data-card="lv-chart" data-title="Speed, last 5 minutes">
+      <h2>Speed, last 5 minutes <span class="sub" id="lv-conn"></span></h2>
+      <div class="legend"><span><i style="background:var(--up)"></i>Upload</span><span><i style="background:var(--down)"></i>Download</span></div>
+      <div class="chart" id="lv-chart"></div>
+    </section>
+    <section class="card" data-card="lv-torrents" data-title="Active torrents">
+      <h2>Active torrents <span class="sub">(sending or receiving data right now)</span></h2>
+      <div id="lv-table"></div>
+    </section>
+  </div>
+
+  <!-- ============================== MAP -->
+  <div class="board" data-tab="map">
+    <section class="card" data-card="mp-map" data-title="World map">
+      <div class="ctl">
+        <h2 style="margin:0">World map</h2><span class="spacer"></span>
+        <div class="seg" id="map-metric">
+          <button data-m="up">Uploaded to</button><button data-m="down">Downloaded from</button>
+          <button data-m="conns">New connections</button><button data-m="blocked">Blocked by IP filter</button>
+        </div>
+      </div>
+      <div id="map-wrap">
+        <svg id="map"></svg>
+        <div class="zoom"><button id="z-in" aria-label="Zoom in">+</button><button id="z-out" aria-label="Zoom out">−</button><button id="z-reset" class="r" aria-label="Reset zoom">⟲</button></div>
+        <div class="hint">Scroll, pinch or double-click to zoom · drag to move · click a country for details</div>
+      </div>
+      <div class="ramp"><span id="ramp-lo">less</span><span class="g" id="ramp-g"></span><span id="ramp-hi">more</span>
+        <span style="margin-left:12px"><span class="sq" style="background:var(--map-empty)"></span>no data</span></div>
+      <p class="note" id="map-note"></p>
+    </section>
+    <section class="card half" data-card="mp-cup" data-title="Top countries uploaded to"><h2>Top countries uploaded to</h2><ul class="bars" id="c-up"></ul></section>
+    <section class="card half" data-card="mp-cdown" data-title="Top countries downloaded from"><h2>Top countries downloaded from</h2><ul class="bars" id="c-down"></ul></section>
+  </div>
+
+  <!-- ============================== PEERS -->
+  <div class="board" data-tab="peers">
+    <section class="card half" data-card="pr-iup" data-title="Top ISPs uploaded to"><h2>Top ISPs uploaded to</h2><ul class="bars" id="i-up"></ul></section>
+    <section class="card half" data-card="pr-idown" data-title="Top ISPs downloaded from"><h2>Top ISPs downloaded from</h2><ul class="bars" id="i-down"></ul></section>
+    <section class="card" data-card="pr-kind" data-title="VPN or home connection?">
+      <h2>VPN or home connection? <span class="sub">(estimate)</span></h2>
+      <div id="kind"></div>
+      <p class="note">Based on who owns the peer's IP address: X4BNet's lists of VPN and datacenter ranges, plus the ISP's name. Seedboxes and other servers count as “Datacenter / server”, so that group isn't only VPNs, and VPNs not on the lists show up as their host or as a home ISP.</p>
+    </section>
+    <section class="card" data-card="pr-clients" data-title="Peer software">
+      <h2>Peer software</h2>
+      <div id="clients"></div>
+      <p class="note"><span class="badge warn" style="margin-left:0">leech</span> clients like Xunlei/Thunder download without sharing back. <span class="badge warn">fake</span> means the name a client reports doesn't match its peer ID, which usually means a disguised client. <b>Unknown</b><button type="button" class="info" data-info-ref="unknown" aria-label="Why are some clients unknown?">i</button> means the app couldn't be identified.</p>
+    </section>
+    <section class="card" data-card="pr-source" data-title="How peers were found">
+      <h2>How peers were found</h2><div id="source"></div>
+      <p class="note">“New connections” counts peers that connected while a torrent was transferring. qBittorrent doesn't record which tracker a peer came from.</p>
+    </section>
+    <section class="card" data-card="pr-blocked" data-title="IP filter activity">
+      <h2>IP filter activity</h2>
+      <div class="mini-tiles">
+        <div><div class="sub">Blocked connection attempts</div><div class="value" id="bl-n">–</div><div class="delta" id="bl-n-d"></div></div>
+        <div><div class="sub">Different IP addresses</div><div class="value" id="bl-ips">–</div></div>
+        <div><div class="sub">Per hour (average)</div><div class="value" id="bl-rate">–</div></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--violet)"></i>Blocked attempts</span><span class="hint2">Drag across the chart to zoom in</span></div>
+      <div class="chart" id="blocked-chart"></div>
+      <h2 style="margin-top:14px">Where they came from</h2>
+      <ul class="bars" id="bl-countries"></ul>
+      <p class="note" id="bl-note"></p>
+    </section>
+  </div>
+
+  <!-- ============================== LIBRARY -->
+  <div class="board" data-tab="library">
+    <section class="card" data-card="lb-top" data-title="Most popular torrents">
+      <h2 id="tt-title">Most popular torrents</h2>
+      <div id="torrents"></div>
+      <p class="note"><span class="act-only">Tick torrents to pause, resume, limit or remove them. </span>Click a name for its details.</p>
+    </section>
+    <section class="card" data-card="lb-dead" data-title="Dead weight">
+      <div class="ctl"><h2 style="margin:0">Dead weight</h2><span class="sub">no upload or download for more than</span>
+        <div class="seg" id="dead-days"><button data-d="30">30 days</button><button data-d="90">90 days</button><button data-d="180">180 days</button><button data-d="365">1 year</button></div></div>
+      <div class="mini-tiles">
+        <div><div class="sub">Torrents</div><div class="value" id="dw-n">–</div></div>
+        <div><div class="sub">Disk space you'd free</div><div class="value" id="dw-size">–</div></div>
+        <div><div class="sub">Share of your library</div><div class="value" id="dw-share">–</div></div>
+      </div>
+      <div id="dead"></div>
+      <p class="note">Uses qBittorrent's “last activity” time, so it covers each torrent's whole life, not just the time since recording began. Check “Seeders in swarm” before removing: few seeders means you might be one of the last copies.</p>
+    </section>
+    <section class="card" data-card="lb-eff" data-title="Upload per GB stored">
+      <h2>Upload per GB stored <span class="sub" id="eff-sub"></span></h2>
+      <div class="grid2">
+        <div><h2 class="sub" style="font-weight:600">Earning their space</h2><div id="eff-best"></div></div>
+        <div><h2 class="sub" style="font-weight:600">Least upload for their size</h2><div id="eff-worst"></div></div>
+      </div>
+      <p class="note">“Per GB” = data uploaded ÷ the torrent's size. 2.0 means each stored GB was uploaded twice.</p>
+    </section>
+    <section class="card" data-card="lb-alive" data-title="Torrents you keep alive">
+      <h2>Torrents you keep alive <span class="sub">(3 or fewer seeders in the swarm, including you)</span></h2>
+      <div id="alive"></div>
+      <p class="note">Seeder and leecher counts come from the trackers. Torrents whose trackers don't report a count, and stopped torrents without recent upload, are left out.</p>
+    </section>
+    <section class="card" data-card="lb-wasted" data-title="Wasted data">
+      <h2>Wasted data <span class="sub">(downloaded data thrown away after failed checks)</span></h2>
+      <div class="mini-tiles">
+        <div><div class="sub" id="w-label">In this period</div><div class="value" id="w-period">–</div></div>
+        <div><div class="sub">All time (qBittorrent)</div><div class="value" id="w-all">–</div></div>
+      </div>
+      <div id="wasted"></div>
+    </section>
+  </div>
+
+  <!-- ============================== HEALTH -->
+  <div class="board" data-tab="health">
+    <section class="card" data-card="hl-uptime" data-title="Uptime">
+      <h2>Uptime</h2>
+      <div class="mini-tiles">
+        <div><div class="sub">qBittorrent running</div><div class="value" id="u-run">–</div><div class="sub" id="u-run-sub"></div></div>
+        <div><div class="sub">Connected (not firewalled)</div><div class="value" id="u-conn">–</div><div class="sub" id="u-conn-sub"></div></div>
+        <div><div class="sub">Current session</div><div class="value" id="u-sess">–</div><div class="sub" id="u-sess-sub"></div></div>
+      </div>
+      <div class="legend" id="u-legend"></div>
+      <div id="strip"></div>
+      <div class="strip-axis"><span id="u-from"></span><span id="u-to">now</span></div>
+    </section>
+    <section class="card" data-card="hl-disk" data-title="Disk space">
+      <h2>Disk space <span class="sub" id="disk-path"></span></h2>
+      <div class="mini-tiles">
+        <div><div class="sub">Free</div><div class="value" id="d-free">–</div></div>
+        <div><div class="sub">Used</div><div class="value" id="d-used">–</div><div class="sub" id="d-total"></div></div>
+        <div><div class="sub">Full in</div><div class="value" id="d-fc">–</div><div class="sub">at the trend of the last 7 days</div></div>
+      </div>
+      <div class="legend"><span><i style="background:var(--up)"></i>Free space</span></div>
+      <div class="chart" id="disk-chart"></div>
+    </section>
+    <section class="card" data-card="hl-trackers" data-title="Tracker health">
+      <div class="ctl"><h2 style="margin:0">Tracker health</h2><span class="spacer"></span>
+        <label class="sub"><input type="checkbox" id="tr-problems"> Only trackers with problems</label></div>
+      <div id="trackers"></div>
+      <p class="note">Checked every 15 minutes. “Working (period)” is the share of announces that succeeded. Trackers that were never contacted (often on stopped torrents) count as neither. Click a tracker to see only its torrents.</p>
+    </section>
+    <section class="card" data-card="hl-traffic" data-title="Traffic per tracker">
+      <h2>Traffic per tracker</h2><div id="tracker"></div>
+      <p class="note">Each torrent's traffic, grouped by the tracker it's currently using. Click a tracker to filter the page.</p>
+    </section>
+  </div>
+
+  <!-- ============================== HALL OF FAME -->
+  <div class="board" data-tab="fame">
+    <div class="fame-ctl">
+      <div class="seg" id="fame-unit" role="group" aria-label="Rank by"><button data-u="day">Days</button><button data-u="week">Weeks</button><button data-u="month">Months</button></div>
+      <span class="sub" id="fame-note"></span>
+    </div>
+  </div>
+
+  <p class="note" id="note"></p>
+</main>
+
+<div id="scrim" hidden></div>
+<aside id="drawer" hidden aria-label="Details"><button class="btn x" id="dr-close" aria-label="Close details">✕</button><div id="dr-body"></div></aside>
+<div id="actionbar" hidden>
+  <span class="n" id="ab-n"></span>
+  <button class="btn small" data-act="stop">Pause</button><button class="btn small" data-act="start">Resume</button>
+  <button class="btn small" data-act="limit">Upload limit…</button><button class="btn small danger" data-act="delete">Remove…</button>
+  <button class="btn small" data-act="clear">Clear selection</button>
+</div>
+<div id="toasts" aria-live="polite"></div>
+<dialog id="dlg"></dialog>
+<div class="tip" id="tip"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+function bytes(n) {
+  n = n || 0; const u = ["B","KB","MB","GB","TB","PB"]; let i = 0;
+  while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (i === 0 ? Math.round(n) : n.toFixed(Math.abs(n) < 10 ? 2 : Math.abs(n) < 100 ? 1 : 0)) + " " + u[i];
+}
+const speed = n => bytes(n) + "/s";
+function dur(s) {
+  s = s || 0; if (s < 60) return s ? "<1m" : "–";
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`;
+}
+const ago = t => { const s = Date.now()/1000 - t; return s < 90 ? "just now" : s < 5400 ? Math.round(s/60)+" min ago" : s < 172800 ? Math.round(s/3600)+" h ago" : Math.round(s/86400)+" days ago"; };
+const flag = cc => cc && cc.length === 2 && cc !== "??" ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1A5 + c.charCodeAt(0))) + " " : "";
+const pct = (v, t) => { const p = t ? v / t * 100 : 0; return p > 0 && p < 1 ? "<1%" : Math.round(p) + "%"; };
+const num = n => Math.round(n || 0).toLocaleString();
+const plural = (n, w) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
+const dateStr = t => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
+const dtStr = t => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+// When a peak happened: the exact minute when recorded, else the hour it fell in (older data)
+function moment(exact, hour, withDay = true) {
+  const day = withDay ? { weekday: "short", day: "numeric", month: "short" } : {};
+  const hm = { hour: "2-digit", minute: "2-digit" };
+  if (exact) return new Date(exact * 1000).toLocaleString([], { ...day, ...hm });
+  if (!hour) return "";
+  const a = new Date(hour * 1000), b = new Date((hour + 3600) * 1000);
+  return (withDay ? a.toLocaleDateString([], day) + ", " : "") + a.toLocaleTimeString([], hm) + "–" + b.toLocaleTimeString([], hm);
+}
+const isStopped = s => /^(stopped|paused)/.test(s || "");
+const STATE_NAMES = { uploading: "Seeding", stalledUP: "Seeding (idle)", forcedUP: "Seeding (forced)", queuedUP: "Queued",
+  stoppedUP: "Paused", pausedUP: "Paused", downloading: "Downloading", stalledDL: "Stalled", stoppedDL: "Paused (incomplete)",
+  pausedDL: "Paused (incomplete)", queuedDL: "Queued", forcedDL: "Downloading (forced)", metaDL: "Getting metadata",
+  checkingUP: "Checking", checkingDL: "Checking", checkingResumeData: "Checking", moving: "Moving", error: "Error", missingFiles: "Files missing" };
+
+// ---- one tooltip shared by everything
+const tip = $("#tip");
+function showTip(e, html, wide) {
+  tip.classList.toggle("wide", !!wide);
+  tip.innerHTML = html; tip.style.display = "block";
+  const x = e.clientX + 14, y = e.clientY + 14;
+  tip.style.left = Math.max(8, Math.min(x, innerWidth - tip.offsetWidth - 8)) + "px";
+  tip.style.top = (y + tip.offsetHeight > innerHeight ? e.clientY - tip.offsetHeight - 10 : y) + "px";
+}
+const hideTip = () => tip.style.display = "none";
+
+// ---- state (kept in the address, so reloads and bookmarks keep the view)
+const DEF = { tab: "overview", p: "week", f: "", m: "up", dd: "90", q: "", from: "", to: "", d: "", u: "day" };
+const st = { ...DEF };
+const readHash = () => Object.assign(st, DEF, Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
+readHash();
+function setHash() {
+  const o = {}; for (const k in st) if (st[k] !== "" && st[k] !== DEF[k]) o[k] = st[k];
+  const h = new URLSearchParams(o).toString();
+  history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
+}
+let data = null, reqId = 0;
+const pressed = (sel, attr, val) => $$(sel + " button").forEach(b => b.setAttribute("aria-pressed", b.dataset[attr] === val));
+function rangeParams(withFilter = true) {
+  const q = new URLSearchParams();
+  if (st.p === "custom" && st.from && st.to) { q.set("from", st.from); q.set("to", st.to); }
+  else q.set("period", st.p === "custom" ? "week" : st.p);
+  if (withFilter && st.f) q.set("f", st.f);
+  return q;
+}
+const isoDay = t => { const d = new Date(t * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+const dayStart = s => Math.floor(new Date(s + "T00:00").getTime() / 1000);
+const bucketTs = b => Math.floor(new Date(b.length === 10 ? b + "T00:00" : b.replace(" ", "T")).getTime() / 1000);
+function syncControls() {
+  pressed("#periods", "p", st.p);
+  $("#range").hidden = st.p !== "custom";
+  if (st.p === "custom" && st.from && st.to) { $("#from").value = isoDay(+st.from); $("#to").value = isoDay(+st.to - 1); }
+  if ($("#search").value !== st.q) $("#search").value = st.q;
+}
+
+async function load() {
+  syncControls();
+  const id = ++reqId;
+  let d;
+  try {
+    const r = await fetch("/api/stats?" + rangeParams());
+    if (!r.ok) throw new Error();
+    d = await r.json();
+  } catch {
+    if (id === reqId) { $("#status").className = "status bad"; $("#status").textContent = "⚠ Can't reach the stats service. Retrying every minute."; }
+    return;
+  }
+  if (id !== reqId) return;
+  data = d;
+  const known = new Set(data.torrents.map(t => t.hash));
+  [...selected].forEach(h => known.has(h) || selected.delete(h));
+  fillFilter();
+  render();
+  if (st.d) openDetail(st.d, true);
+}
+function fillFilter() {
+  const sel = $("#filter"), opt = (p, v) => `<option value="${esc(p + v)}">${esc(v)}</option>`;
+  const grp = (label, p, list) => list.length ? `<optgroup label="${label}">${list.map(v => opt(p, v)).join("")}</optgroup>` : "";
+  let h = `<option value="">All torrents</option>` + grp("Category", "cat:", data.categories) + grp("Tag", "tag:", data.tags) + grp("Tracker", "tracker:", data.tracker_hosts);
+  if (st.f && ![...data.categories.map(v => "cat:" + v), ...data.tags.map(v => "tag:" + v), ...data.tracker_hosts.map(v => "tracker:" + v)].includes(st.f))
+    h += `<option value="${esc(st.f)}">${esc(filterParts()[1])}</option>`;
+  sel.innerHTML = h;
+  sel.value = st.f;
+}
+const filterParts = () => { const i = st.f.indexOf(":"); return [st.f.slice(0, i), st.f.slice(i + 1)]; };
+function matchesFilter(t) {
+  if (!st.f) return true;
+  const [k, v] = filterParts();
+  return k === "cat" ? t.cat === v : k === "tag" ? (", " + t.tags + ", ").includes(", " + v + ", ") : k === "tracker" ? t.tracker === v : true;
+}
+function matchesSearch(t) {
+  const words = st.q.toLowerCase().split(/\s+/).filter(Boolean), n = t.name.toLowerCase();
+  return words.every(w => n.includes(w));
+}
+const torrents = () => data.torrents.filter(t => matchesFilter(t) && matchesSearch(t));
+function setFilter(f) { st.f = f; if (st.d) closeDrawer(); setHash(); load(); scrollTo({ top: 0, behavior: "smooth" }); }
+
+const RENDER = { overview: () => renderOverview(), live: () => renderLive(), map: () => renderMap(), peers: () => renderPeers(), library: () => renderLibrary(), health: () => renderHealth(), fame: () => renderFame() };
+const canAct = () => !data || data.can_act !== false;   // false when opened from another device at home
+function render() {
+  const d = data, stale = d.now - d.last_ok > 300;
+  document.body.classList.toggle("readonly", !canAct());
+  if (!canAct()) selected.clear();
+  $("#status").className = "status" + (stale ? " bad" : "");
+  $("#status").textContent = (stale ? "⚠ Can't reach qBittorrent — last update " + ago(d.last_ok) : "Updated " + ago(d.last_ok)) +
+    (d.period === "custom" ? ` · showing ${dtStr(d.start)} – ${dtStr(d.end)}` : "") + " · recording since " + dateStr(d.since) +
+    (canAct() ? "" : " · read-only on this device (pause, limits and removing only work on the computer running qBittorrent)");
+  const parts = [];
+  if (st.f) {
+    const [k, v] = filterParts(), kind = { cat: "category", tag: "tag", tracker: "tracker" }[k] || k;
+    parts.push(`<span>Only the ${kind} <b>${esc(v)}</b>: transfer totals, charts, busiest times, records and the Library tab. Peer statistics, speed, uptime and disk cover all torrents.</span><button class="btn small" data-clear="f">Show all torrents</button>`);
+  }
+  if (st.q) {
+    const n = torrents().length;
+    parts.push(`<span>Search <b>“${esc(st.q)}”</b>: ${plural(n, "torrent")} in the torrent tables.</span><button class="btn small" data-clear="q">Clear search</button>`);
+  }
+  $("#filter-note").hidden = !parts.length;
+  $("#filter-note").innerHTML = parts.join("");
+  const todo = new Set([st.tab]);
+  if (st.tab === "overview") $$("#pinned > [data-card]").forEach(c => todo.add(c.dataset.home));
+  todo.forEach(t => RENDER[t]());
+  restoreSorts();
+  updateActionBar();
+  $("#note").textContent = "Country, ISP, client and peer-source figures are estimates: each torrent's real traffic is split between the peers it was exchanging data with at each check (every 30 seconds).";
+}
+
+// ---- comparison with the previous period of the same length
+const PREV = { day: "the 24 h before", week: "the 7 days before", month: "the 30 days before", year: "the 365 days before" };
+function prevLabel() {
+  if (data.period !== "custom") return PREV[data.period];
+  const s = data.end - data.start;
+  return "the " + (s < 2 * 86400 ? Math.round(s / 3600) + " h" : Math.round(s / 86400) + " days") + " before";
+}
+function delta(sel, cur, prev, fmt) {
+  const el = $(sel);
+  if (data.period === "all") { el.textContent = ""; return; }
+  if (!data.prev || prev == null) { el.textContent = "no data for " + prevLabel(); return; }
+  let s;
+  if (!prev && !cur) s = "<b>no change</b>";
+  else if (!prev) s = "<b>▲ up from 0</b>";
+  else { const p = (cur - prev) / prev * 100, a = Math.abs(p); s = `<b>${p >= 0 ? "▲ +" : "▼ −"}${a < 10 ? a.toFixed(1) : num(a)}%</b>`; }
+  el.innerHTML = `${s} vs ${prevLabel()} <span title="${esc(fmt(prev))} then">(${esc(fmt(prev))})</span>`;
+}
+function brushTo(a, b, hourly) {
+  st.p = "custom"; st.from = String(bucketTs(a)); st.to = String(bucketTs(b) + (hourly ? 3600 : 86400));
+  setHash(); load();
+}
+
+// =========================================================== OVERVIEW
+function renderOverview() {
+  const d = data, t = d.totals, P = d.prev;
+  $("#t-up").textContent = bytes(t.up);
+  $("#t-down").textContent = bytes(t.down);
+  $("#t-ratio").textContent = t.down ? (t.up / t.down).toFixed(2) : (t.up ? "∞" : "–");
+  $("#t-n-label").textContent = d.period === "all" && !st.f ? "Torrents in qBittorrent" : "Torrents with traffic";
+  $("#t-n").textContent = num(t.n);
+  delta("#t-up-d", t.up, P && P.up, bytes);
+  delta("#t-down-d", t.down, P && P.down, bytes);
+  $("#t-ratio-d").textContent = P && P.down ? `${(P.up / P.down).toFixed(2)} in ${prevLabel()}` : "";
+  delta("#t-n-d", t.n, P && P.n, num);
+  lineChart($("#transfer-chart"), d.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, { k: "down", c: "var(--down)", n: "Downloaded" }],
+    { hourly: d.hourly, fmt: bytes, area: true, brush: brushTo });
+  $("#series-table").innerHTML = table(["Time", "Uploaded", "Downloaded"], d.series.slice().reverse().map(s => [[label(s.b, d.hourly, true), s.b], B(s.up), B(s.down)]));
+
+  const sp = d.speed;
+  $("#sp-avg").textContent = speed(sp.avg_up);
+  delta("#sp-avg-d", sp.avg_up, P && P.avg_up, speed);
+  $("#sp-peak").textContent = speed(sp.peak_up);
+  $("#sp-peak-at").textContent = sp.peak_exact ? "at " + moment(sp.peak_exact) : sp.peak_at ? "sometime " + moment(null, sp.peak_at) : "";
+  $("#sp-lim").textContent = sp.limit_now ? speed(sp.limit_now) : "None";
+  $("#sp-lim-sub").textContent = sp.limit_now && sp.at_limit_share != null ? `at the limit ${Math.round(sp.at_limit_share * 100)}% of the time it was on`
+    : sp.limit_now ? "" : "no limit set, so demand decides your speed";
+  lineChart($("#speed-chart"), sp.series, [{ k: "avg", c: "var(--up)", n: "Average" }, { k: "peak", c: "var(--aqua)", n: "Peak" }], { hourly: d.hourly, fmt: speed, height: 170, brush: brushTo });
+
+  const r = d.records, rec = [];
+  const when = (t, o) => new Date(t * 1000).toLocaleString([], o);
+  const tLink = x => x.hash ? `<a class="lnk" href="#" data-open="t:${esc(x.hash)}">${esc(x.name)}</a>` : esc(x.name);
+  if (r.best_day) rec.push(["Best day", bytes(r.best_day.v), new Date(r.best_day.d + "T00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })]);
+  if (r.best_hour) rec.push(["Best hour", bytes(r.best_hour.v), when(r.best_hour.hour, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })]);
+  if (r.best_week) rec.push(["Best week", bytes(r.best_week.v), "week of " + when(r.best_week.first, { day: "numeric", month: "short" })]);
+  if (r.peak_speed) rec.push(["Fastest upload", speed(r.peak_speed.up_max), moment(r.peak_speed.up_max_at, r.peak_speed.hour)]);
+  rec.push(["Upload streak", plural(r.streak_now, "day"), "longest: " + plural(r.streak_best, "day")]);
+  if (r.top_country) rec.push(["Top country", `<a class="lnk" href="#" data-open="c:${esc(r.top_country.key)}">${flag(r.top_country.key)}${esc(r.top_country.name)}</a>`, bytes(r.top_country.v) + " uploaded"]);
+  if (r.top_torrent) rec.push(["Most uploaded torrent", bytes(r.top_torrent.uploaded), tLink(r.top_torrent) + " · all time"]);
+  if (r.top_ratio) rec.push(["Highest ratio", r.top_ratio.ratio.toFixed(1), tLink(r.top_ratio) + " · all time"]);
+  $("#records").innerHTML = rec.map(([a, b, c]) => `<div><div class="sub">${a}</div><div class="v">${b}</div><div class="sub n" title="${esc(c.replace(/<[^>]+>/g, ""))}">${c}</div></div>`).join("");
+
+  heatmap();
+  groupTables();
+}
+
+function groupTables() {
+  const ts = data.torrents.filter(matchesSearch), all = data.period === "all";
+  const group = keyFn => {
+    const g = new Map();
+    ts.forEach(t => keyFn(t).forEach(k => {
+      const a = g.get(k) || { k, n: 0, size: 0, up: 0, upAll: 0, downAll: 0 };
+      a.n++; a.size += t.size; a.up += all ? t.up_all : t.up; a.upAll += t.up_all; a.downAll += t.down_all; g.set(k, a);
+    }));
+    return [...g.values()].sort((a, b) => b.up - a.up || b.size - a.size);
+  };
+  const out = (first, p, rows, empty) => rows.length ? table([first, "Torrents", "Size", "Uploaded", "Per GB stored", "Ratio (all time)"],
+    rows.map(r => [[r.k === "(no category)" ? esc(r.k) : `<a class="lnk" href="#" data-filter="${esc(p + r.k)}" title="Show only this ${first.toLowerCase()}">${esc(r.k)}</a>` + (st.f === p + r.k ? ' <span class="badge">filtered</span>' : ""), r.k],
+      [num(r.n), r.n], B(r.size), B(r.up),
+      [r.size ? (r.up / r.size).toFixed(2) : "–", r.size ? r.up / r.size : -1], [r.downAll ? (r.upAll / r.downAll).toFixed(1) : "–", r.downAll ? r.upAll / r.downAll : -1]])) : `<div class="empty">${empty}</div>`;
+  $("#cat-table").innerHTML = out("Category", "cat:", group(t => [t.cat || "(no category)"]), "No categories.");
+  $("#tag-table").innerHTML = out("Tag", "tag:", group(t => t.tags ? t.tags.split(",").map(x => x.trim()).filter(Boolean) : []), "No tags in use.");
+}
+
+function heatmap() {
+  const cells = data.heatmap, el = $("#heatmap");
+  if (!cells.length) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
+  const m = {}; let max = 0;
+  cells.forEach(c => { m[c.wd + "-" + c.h] = c; max = Math.max(max, c.up / c.hours); });
+  const days = [1, 2, 3, 4, 5, 6, 0], names = days.map(d => new Date(2024, 0, 7 + d).toLocaleDateString([], { weekday: "short" }));
+  let h = `<div class="heat"><span></span>${Array.from({ length: 24 }, (_, i) => `<span class="hl">${i % 3 ? "" : i}</span>`).join("")}`;
+  days.forEach((wd, i) => {
+    h += `<span class="rl">${names[i]}</span>`;
+    for (let hr = 0; hr < 24; hr++) {
+      const c = m[wd + "-" + hr], v = c ? c.up / c.hours : 0;
+      h += `<div class="c" data-k="${wd}-${hr}" data-n="${names[i]}" style="background:${c ? seqColor(0.08 + 0.92 * v / (max || 1)) : "var(--map-empty)"}"></div>`;
+    }
+  });
+  el.innerHTML = h + `</div><div class="ramp"><span>less</span><span class="g" style="background:linear-gradient(90deg,${RAMP.join(",")})"></span><span>more upload per hour</span>
+    <span style="margin-left:12px"><span class="sq" style="background:var(--map-empty)"></span>no data yet</span></div>`;
+  el.onmousemove = e => {
+    const c = e.target.closest(".c"); if (!c) return hideTip();
+    const x = m[c.dataset.k], hr = +c.dataset.k.split("-")[1];
+    showTip(e, `<b>${c.dataset.n} ${String(hr).padStart(2, "0")}:00–${String(hr + 1).padStart(2, "0")}:00</b>` +
+      (x ? `Average ${bytes(x.up / x.hours)} per hour<br><span class="sub">${bytes(x.up)} over ${plural(x.hours, "recorded hour")}</span>` : "No data yet"));
+  };
+  el.onmouseleave = hideTip;
+}
+
+// =========================================================== LIVE
+let liveData = null, liveTimer = 0;
+const liveHist = [];
+const liveWanted = () => !document.hidden && (st.tab === "live" || (st.tab === "overview" && !!$('#pinned > [data-home="live"]')));
+async function pollLive() {
+  try {
+    const r = await fetch("/api/live"); if (!r.ok) throw 0;
+    liveData = { ...(await r.json()), ok: true };
+    const last = liveHist[liveHist.length - 1];
+    if (last && liveData.now - last.b > 10) liveHist.length = 0;   // a gap (tab was hidden): start a new line
+    liveHist.push({ b: liveData.now, up: liveData.up, down: liveData.down });
+    while (liveHist.length > 150) liveHist.shift();
+  } catch { liveData = { ...(liveData || { torrents: [] }), ok: false }; }
+  renderLive(); restoreSorts(); updateActionBar();
+}
+function startLive() { clearInterval(liveTimer); if (liveWanted()) { pollLive(); liveTimer = setInterval(() => liveWanted() ? pollLive() : clearInterval(liveTimer), 2000); } }
+const CONN = { connected: "connected", firewalled: "firewalled (others can't connect to you)", disconnected: "no connection" };
+function renderLive() {
+  const L = liveData;
+  if (!L) { $("#lv-status").textContent = "Connecting…"; return; }
+  $("#lv-status").innerHTML = L.ok ? `<span class="live-dot"></span>live · every 2 seconds` : `<span style="color:var(--danger)">⚠ Can't reach qBittorrent</span>`;
+  $("#lv-up").textContent = speed(L.up);
+  $("#lv-down").textContent = speed(L.down);
+  $("#lv-dlim").textContent = L.down_limit ? "limit " + speed(L.down_limit) : "";
+  $("#lv-lim").textContent = L.up_limit ? speed(L.up_limit) : "None";
+  $("#lv-n").textContent = num(L.torrents.length);
+  $("#lv-peers").textContent = `${plural(L.peers, "peer")} connected · ${num(L.dht)} DHT nodes`;
+  $("#lv-conn").textContent = L.status ? "· " + (CONN[L.status] || L.status) : "";
+  const tfmt = (b, long) => new Date(b * 1000).toLocaleTimeString([], long ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  lineChart($("#lv-chart"), liveHist, [{ k: "up", c: "var(--up)", n: "Upload" }, { k: "down", c: "var(--down)", n: "Download" }],
+    { fmt: speed, area: true, height: 200, labelFn: tfmt });
+  const ts = L.torrents.filter(matchesSearch).sort((a, b) => b.up - a.up), anyDown = ts.some(t => t.down > 0);
+  $("#lv-table").innerHTML = ts.length ? table(["Name", "Upload", ...(anyDown ? ["Download"] : []), "Seeds / leechers connected", "Ratio"],
+    ts.map(t => [[nameCell(t), t.name], [speed(t.up), t.up], ...(anyDown ? [[speed(t.down), t.down]] : []), [`${num(t.seeds)} / ${num(t.leeches)}`, t.leeches], [(t.ratio || 0).toFixed(2), t.ratio || 0]]), { limit: 30 })
+    : `<div class="empty">${L.ok ? "Nothing is transferring right now." : ""}</div>`;
+}
+
+// =========================================================== MAP
+const RAMP_LIGHT = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
+let RAMP = RAMP_LIGHT, easterOn = false;
+const RAMP_WICKED = ["#3a2030", "#6b2c4c", "#9c3468", "#cc4386", "#ff6fae", "#ff9cc8", "#ffd3e6"];
+// Easter egg: searching for Wicked (the 2024 film or Wicked: For Good) turns the page green and pink, with tulips
+function easterEgg() {
+  const on = /\bwicked\b/i.test(st.q);
+  if (on === easterOn) return;
+  easterOn = on;
+  on ? document.documentElement.dataset.easter = "wicked" : delete document.documentElement.dataset.easter;
+  applyTheme();
+  if (data) render();
+  if (!on) return;
+  toast("🌷 Popular! Tulip theme on. Clear the search to change back.");
+  for (let i = 0; i < 28; i++) {
+    const t = document.createElement("span");
+    t.className = "tulip"; t.textContent = i % 5 ? "🌷" : "💚";
+    t.style.left = Math.random() * 100 + "vw";
+    t.style.setProperty("--r", (Math.random() * 720 - 360) + "deg");
+    t.style.animationDuration = 3 + Math.random() * 3 + "s";
+    t.style.animationDelay = Math.random() * 1.5 + "s";
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 8000);
+  }
+}
+const isDark = () => { const t = document.documentElement.dataset.theme; return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };
+function applyTheme() {
+  let t = "auto";
+  try { t = localStorage.getItem("qbt-stats-theme") || "auto"; } catch {}
+  if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+  $("#theme").value = t;
+  RAMP = easterOn ? RAMP_WICKED : isDark() ? RAMP_LIGHT.slice().reverse() : RAMP_LIGHT;   // dark mode: light = more
+}
+function seqColor(f) {
+  f = Math.max(0, Math.min(1, f)); const x = f * (RAMP.length - 1), i = Math.floor(x), t = x - i;
+  if (i >= RAMP.length - 1) return RAMP[RAMP.length - 1];
+  const a = RAMP[i].match(/\w\w/g).map(h => parseInt(h, 16)), b = RAMP[i + 1].match(/\w\w/g).map(h => parseInt(h, 16));
+  return `rgb(${a.map((v, j) => Math.round(v + (b[j] - v) * t)).join(",")})`;
+}
+const UNKNOWN_COUNTRY_INFO = "Upload that couldn't be matched to one peer, so its country isn't known. qBittorrent knows the country of every connected peer, " +
+  "but the service checks every 30 seconds: data sent to a peer that connected and left between two checks has no peer left to look at. " +
+  "Since the evening of 3 Dec, such data is credited to the peers that just left, so this share should shrink from then on.";
+const cLink = r => r.key && r.key !== "??" ? `<a class="lnk" href="#" data-open="c:${esc(r.key)}">${flag(r.key)}${esc(r.name)}</a>`
+  : esc(r.name) + (r.key === "??" ? infoBtn(UNKNOWN_COUNTRY_INFO) : "");
+let world = null, mapInfo = {};
+async function renderMap() {
+  pressed("#map-metric", "m", st.m);
+  const d = data, C = d.dims.country, T = d.dim_totals.country || {};
+  bars("#c-up", C.up, "up", T.up, "var(--up)", cLink);
+  bars("#c-down", C.down, "down", T.down, "var(--down)", cLink);
+  if (!world) world = await (await fetch("/world.json")).json();
+  const svg = $("#map");
+  if (!svg.dataset.ready) initMap(svg);
+  const info = mapInfo = {};
+  C.map.forEach(r => info[r.key] = { up: r.up, down: r.down, conns: r.conns, blocked: 0 });
+  d.blocked.countries.forEach(r => (info[r.cc] = info[r.cc] || { up: 0, down: 0, conns: 0 }).blocked = r.n);
+  const vals = {};
+  Object.entries(info).forEach(([cc, x]) => { if (x[st.m] > 0 && cc !== "??") vals[cc] = x[st.m]; });
+  const vs = Object.values(vals), max = Math.max(1, ...vs), min = Math.min(max, ...vs);
+  const scale = v => max === min ? 1 : Math.log(v / min) / Math.log(max / min);
+  const fmt = st.m === "conns" || st.m === "blocked" ? num : bytes;
+  const rank = Object.entries(vals).sort((a, b) => b[1] - a[1]).map(x => x[0]);
+  svg.querySelectorAll("[data-cc]").forEach(p => {
+    const v = vals[p.dataset.cc];
+    p.style.fill = v ? seqColor(0.1 + 0.9 * scale(v)) : "var(--map-empty)";
+    p.style.cursor = info[p.dataset.cc] ? "pointer" : "";
+    if (p.tagName === "circle") p.style.display = v ? "" : "none";
+  });
+  $("#ramp-g").style.background = `linear-gradient(90deg,${RAMP.join(",")})`;
+  $("#ramp-lo").textContent = vs.length ? fmt(min) : "less";
+  $("#ramp-hi").textContent = vs.length ? fmt(max) : "more";
+  const what = { up: "upload", down: "download", conns: "new connections", blocked: "blocked attempts" }[st.m];
+  $("#map-note").textContent = (vs.length ? `${rank.length} ${rank.length === 1 ? "country" : "countries"}. ` : "No data for this period yet. ") +
+    "Colors use a log scale, so countries with little traffic still show up. " +
+    (st.m === "blocked" ? "Blocked attempts are placed by the country where the IP's network is registered." : "Countries come from qBittorrent's lookup of each peer's IP.");
+  svg.onmousemove = e => {
+    const el = e.target.closest("[data-cc]"); if (!el || svg.classList.contains("drag")) return hideTip();
+    const cc = el.dataset.cc, x = info[cc];
+    const row = (a, b) => `<tr><td style="min-width:0;padding:1px 12px 1px 0;border:0;text-align:left" class="sub">${a}</td><td style="padding:1px 0;border:0">${b}</td></tr>`;
+    showTip(e, `<b>${flag(cc)}${esc(el.dataset.name)}</b>` + (vals[cc] ? `<div class="sub" style="margin-bottom:4px">#${rank.indexOf(cc) + 1} of ${rank.length} by ${what}</div>` : "") +
+      (x ? `<table style="width:auto">${row("Uploaded to", bytes(x.up) + ` <span class="sub">${pct(x.up, T.up)}</span>`)}${row("Downloaded from", bytes(x.down) + ` <span class="sub">${pct(x.down, T.down)}</span>`)}${row("New connections", num(x.conns))}${row("Blocked attempts", num(x.blocked))}</table><div class="sub" style="margin-top:4px">Click for details</div>`
+         : `<span class="sub">No traffic in this period</span>`));
+  };
+  svg.onmouseleave = hideTip;
+}
+function initMap(svg) {
+  svg.dataset.ready = 1;
+  const W = world.w, H = world.h;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  let h = `<g id="mg"><path d="${world.sphere}" fill="var(--ocean)"/>`;
+  world.countries.forEach(c => { if (c.d) h += `<path class="ct" data-cc="${c.cc}" data-name="${esc(c.name)}" d="${c.d}"/>`; });
+  svg.innerHTML = h + `<g id="dots"></g></g>`;
+  const dots = svg.querySelector("#dots");
+  world.countries.forEach(c => {  // tiny countries get a dot so they can be seen and hovered
+    const p = svg.querySelector(`path[data-cc="${c.cc}"]`), bb = p ? p.getBBox() : { width: 0, height: 0 };
+    if (bb.width < 2.5 && bb.height < 2.5)
+      dots.insertAdjacentHTML("beforeend", `<circle class="dot" data-cc="${c.cc}" data-name="${esc(c.name)}" cx="${c.c[0]}" cy="${c.c[1]}" r="2.2"/>`);
+  });
+  let v = { x: 0, y: 0, k: 1 }, moved = false;
+  const g = svg.querySelector("#mg");
+  const apply = () => {
+    v.k = Math.max(1, Math.min(40, v.k));
+    v.x = Math.min(0, Math.max(W - W * v.k, v.x)); v.y = Math.min(0, Math.max(H - H * v.k, v.y));
+    g.setAttribute("transform", `translate(${v.x},${v.y}) scale(${v.k})`);
+    dots.querySelectorAll("circle").forEach(c => c.setAttribute("r", 2.6 / Math.sqrt(v.k)));
+  };
+  const pt = e => { const r = svg.getBoundingClientRect(); return [(e.clientX - r.left) * W / r.width, (e.clientY - r.top) * H / r.height]; };
+  const zoomAt = (px, py, f) => { const k = Math.max(1, Math.min(40, v.k * f)); f = k / v.k;
+    v.x = px - (px - v.x) * f; v.y = py - (py - v.y) * f; v.k = k; apply(); };
+  svg.addEventListener("wheel", e => { e.preventDefault(); const [x, y] = pt(e); zoomAt(x, y, Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.002))); }, { passive: false });
+  const ptrs = new Map(); let drag = null;
+  svg.addEventListener("pointerdown", e => { ptrs.set(e.pointerId, pt(e)); drag = { p: pt(e), x: v.x, y: v.y }; moved = false; });
+  svg.addEventListener("pointermove", e => {
+    if (!ptrs.has(e.pointerId)) return;
+    const prev = ptrs.get(e.pointerId), cur = pt(e); ptrs.set(e.pointerId, cur);
+    if (ptrs.size === 2) {  // pinch
+      const other = [...ptrs.entries()].find(([id]) => id !== e.pointerId)[1];
+      const d0 = Math.hypot(prev[0] - other[0], prev[1] - other[1]), d1 = Math.hypot(cur[0] - other[0], cur[1] - other[1]);
+      if (d0) zoomAt((cur[0] + other[0]) / 2, (cur[1] + other[1]) / 2, d1 / d0);
+      drag = null; moved = true; return;
+    }
+    if (!drag) return;
+    const dx = cur[0] - drag.p[0], dy = cur[1] - drag.p[1];
+    if (Math.abs(dx) + Math.abs(dy) > 3) { if (!moved) svg.setPointerCapture(e.pointerId); moved = true; svg.classList.add("drag"); hideTip(); }
+    if (moved) { v.x = drag.x + dx; v.y = drag.y + dy; apply(); }
+  });
+  const end = e => { ptrs.delete(e.pointerId); drag = null; svg.classList.remove("drag"); };
+  svg.addEventListener("pointerup", end); svg.addEventListener("pointercancel", end);
+  svg.addEventListener("click", e => {
+    if (moved) return;
+    const el = e.target.closest("[data-cc]");
+    if (el && mapInfo[el.dataset.cc]) { hideTip(); openDetail("c:" + el.dataset.cc); }
+  });
+  svg.addEventListener("dblclick", e => { const [x, y] = pt(e); zoomAt(x, y, 2); });
+  $("#z-in").onclick = () => zoomAt(W / 2, H / 2, 1.6);
+  $("#z-out").onclick = () => zoomAt(W / 2, H / 2, 1 / 1.6);
+  $("#z-reset").onclick = () => { v = { x: 0, y: 0, k: 1 }; apply(); };
+  apply();
+}
+
+// =========================================================== PEERS
+const iName = r => (r.key && r.key !== "?" ? `<a class="lnk" href="#" data-open="i:${esc(r.key)}">${esc(r.name)}</a>` : esc(r.name)) +
+  (r.extra === "vpn" ? '<span class="badge">VPN</span>' : r.extra === "dc" ? '<span class="badge">server</span>' : "");
+const UNKNOWN_INFO = "qBittorrent couldn't tell which app these peers use. Every BitTorrent app sends an ID when it connects, which normally names the app and its version. " +
+  "These peers sent an ID qBittorrent doesn't recognize, or none at all: rare or very new apps, home-made builds, scripts and crawlers that scan torrents, " +
+  "or apps that hide their name on purpose. Upload that couldn't be matched to one peer (because the peer left between two checks) is counted here too.";
+const infoBtn = text => `<button type="button" class="info" data-info="${esc(text)}" aria-label="What does this mean?">i</button>`;
+const clientName = r => (r.key || r.name) === "Unknown" ? esc(r.name) + infoBtn(UNKNOWN_INFO) : r.extra === "spoofed"
+  ? esc(r.name.replace(/ \(fake – really .*\)$/, "")) + `<span class="badge warn">fake</span> <span class="sub">really ${esc((r.name.match(/really (.*)\)$/) || [])[1] || "?")}</span>`
+  : esc(r.name) + (r.extra === "leech" ? '<span class="badge warn">leech</span>' : "");
+function renderPeers() {
+  const D = data.dims, T = data.dim_totals, tot = (k, f) => (T[k] || {})[f] || 0;
+  bars("#i-up", D.isp.up, "up", tot("isp", "up"), "var(--up)", iName);
+  bars("#i-down", D.isp.down, "down", tot("isp", "down"), "var(--down)", iName);
+  breakdown("#kind", D.kind.all, T.kind, true, undefined, "Connection type");
+  breakdown("#clients", D.client.all, T.client, true, clientName, "Client");
+  breakdown("#source", D.source.all, T.source, true, undefined, "Source");
+  const b = data.blocked, P = data.prev;
+  $("#bl-n").textContent = num(b.total);
+  const recorded = b.since != null && b.since <= data.start - (data.end - data.start) + 3600;
+  delta("#bl-n-d", b.total, P && recorded ? P.blocked : null, num);
+  $("#bl-ips").textContent = num(b.ips);
+  const from = Math.max(b.since || data.start, data.start);
+  $("#bl-rate").textContent = b.total ? num(b.total / Math.max(1, (data.end - from) / 3600)) : "–";
+  lineChart($("#blocked-chart"), b.series, [{ k: "n", c: "var(--violet)", n: "Blocked attempts" }], { hourly: data.hourly, fmt: num, height: 160, area: true, brush: brushTo });
+  bars("#bl-countries", b.countries.map(r => ({ ...r, key: r.cc })).slice(0, 10), "n", b.total, "var(--violet)", cLink, num);
+  $("#bl-note").textContent = (b.since ? `History starts ${new Date(b.since * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}: qBittorrent only keeps its last 20,000 blocked attempts, and those were loaded when this feature started. ` : "") +
+    "Country = where the IP's network is registered.";
+}
+
+// =========================================================== LIBRARY
+const nameCell = t => `<a class="lnk" href="#" data-open="t:${esc(t.hash)}">${esc(t.name)}</a>` +
+  (t.cat ? ` <a class="badge" href="#" data-filter="cat:${esc(t.cat)}" title="Show only this category">${esc(t.cat)}</a>` : "") +
+  (isStopped(t.state) ? ' <span class="badge">paused</span>' : "");
+function renderLibrary() {
+  const ts = torrents(), all = data.period === "all", H = list => list.map(t => t.hash);
+  $("#tt-title").textContent = all ? "Most uploaded torrents (all time)" : "Most popular torrents in this period";
+  const pop = ts.filter(t => all ? t.up_all : t.up + t.down).sort((a, b) => all ? b.up_all - a.up_all : b.up - a.up || b.down - a.down);
+  $("#torrents").innerHTML = pop.length ? table(["Name", "Size", "Uploaded", "Downloaded", ...(all ? [] : ["Seeding time (period)"]), "Seeding time (total)", "Ratio"],
+    pop.map(t => [N(t), B(t.size), B(all ? t.up_all : t.up), B(all ? t.down_all : t.down), ...(all ? [] : [[dur(t.seed), t.seed]]), [dur(t.seed_all), t.seed_all], [(t.ratio ?? 0).toFixed(2), t.ratio ?? 0]]), { limit: 25, sel: H(pop) })
+    : `<div class="empty">${st.q ? "No torrent with traffic matches the search." : "No traffic recorded in this period yet."}</div>`;
+
+  pressed("#dead-days", "d", st.dd);
+  const cut = data.now - +st.dd * 86400;
+  const dead = ts.filter(t => t.last_activity && t.last_activity < cut).sort((a, b) => b.size - a.size);
+  const libSize = ts.reduce((a, t) => a + t.size, 0), deadSize = dead.reduce((a, t) => a + t.size, 0);
+  $("#dw-n").textContent = num(dead.length);
+  $("#dw-size").textContent = bytes(deadSize);
+  $("#dw-share").textContent = pct(deadSize, libSize);
+  $("#dead").innerHTML = dead.length ? table(["Name", "Size", "Last activity", "Ratio", "Seeders in swarm"],
+    dead.map(t => [N(t), B(t.size), [`${dateStr(t.last_activity)} <span class="sub">(${Math.round((data.now - t.last_activity) / 86400)} days)</span>`, t.last_activity],
+      [(t.ratio ?? 0).toFixed(2), t.ratio ?? 0], [t.seeds >= 0 ? num(t.seeds) : "?", t.seeds]]), { limit: 50, sel: H(dead) })
+    : `<div class="empty">Nothing has been inactive that long.</div>`;
+
+  const upKey = all ? "up_all" : "up";
+  $("#eff-sub").textContent = all ? "(all time)" : "(in this period)";
+  const eff = ts.filter(t => t.size > 0).map(t => ({ ...t, e: t[upKey] / t.size }));
+  const effRows = list => list.length ? table(["Name", "Size", "Uploaded", "Per GB"], list.map(t => [N(t), B(t.size), B(t[upKey]), [t.e.toFixed(2), t.e]]), { sel: H(list) }) : `<div class="empty">No data yet.</div>`;
+  $("#eff-best").innerHTML = effRows(eff.filter(t => t.e > 0).sort((a, b) => b.e - a.e).slice(0, 12));
+  $("#eff-worst").innerHTML = effRows(eff.sort((a, b) => a.e - b.e || b.size - a.size).slice(0, 12));
+
+  const alive = ts.filter(t => t.seeds >= 0 && t.seeds <= 3 && (!isStopped(t.state) || t.up > 0))
+    .sort((a, b) => a.seeds - b.seeds || b.leeches - a.leeches || b.up - a.up);
+  $("#alive").innerHTML = alive.length ? table(["Name", "Seeders", "Leechers", "Uploaded (period)", "Size"],
+    alive.map(t => [N(t), [num(t.seeds), t.seeds], [num(Math.max(0, t.leeches)), Math.max(0, t.leeches)], B(t.up), B(t.size)]), { limit: 40, sel: H(alive) })
+    : `<div class="empty">None of your seeding torrents are down to 3 seeders.</div>`;
+
+  const wP = ts.reduce((a, t) => a + t.wasted, 0), wA = ts.reduce((a, t) => a + t.wasted_all, 0);
+  $("#w-label").textContent = all ? "Since recording began" : "In this period";
+  $("#w-period").textContent = bytes(wP);
+  $("#w-all").textContent = bytes(wA);
+  const wl = ts.filter(t => t.wasted_all > 0).sort((a, b) => b.wasted - a.wasted || b.wasted_all - a.wasted_all);
+  $("#wasted").innerHTML = wl.length ? table(["Name", "Wasted (period)", "Wasted (all time)", "Size"], wl.map(t => [N(t), B(t.wasted), B(t.wasted_all), B(t.size)]), { limit: 15, sel: H(wl) })
+    : `<div class="empty">No wasted data.</div>`;
+}
+
+// =========================================================== HEALTH
+const trLink = h => h ? `<a class="lnk" href="#" data-filter="tracker:${esc(h)}" title="Show only torrents using this tracker">${esc(h)}</a>` : "";
+function renderHealth() {
+  uptime();
+  const k = data.disk;
+  $("#disk-path").textContent = k.path ? "(" + k.path + ")" : "";
+  $("#d-free").textContent = k.free != null ? bytes(k.free) : "–";
+  $("#d-used").textContent = k.total ? pct(k.total - k.free, k.total) : "–";
+  $("#d-total").textContent = k.total ? "of " + bytes(k.total) : "";
+  $("#d-fc").textContent = k.forecast_days != null ? (k.forecast_days > 3650 ? "10+ years" : num(k.forecast_days) + " days") : "Not filling up";
+  lineChart($("#disk-chart"), k.series, [{ k: "free", c: "var(--up)", n: "Free" }], { hourly: k.hourly, fmt: bytes, height: 150, area: true, minZero: false });
+
+  const only = $("#tr-problems").checked;
+  const tr = data.trackers.filter(t => !only || t.failing > 0 || (t.ok_share != null && t.ok_share < 0.9));
+  $("#trackers").innerHTML = tr.length ? table(["Tracker", "Torrents", "Working now", "Failing now", "Working (period)", "Seeds / leechers", "Last error"],
+    tr.map(t => [[trLink(t.host), t.host], [num(t.torrents), t.torrents], [num(t.working), t.working], [t.failing ? `<span style="color:var(--danger)">${num(t.failing)}</span>` : "0", t.failing],
+      [t.ok_share == null ? "–" : Math.round(t.ok_share * 100) + "%", t.ok_share ?? -1], [t.working ? `${num(t.seeds)} / ${num(t.leeches)}` : "–", t.working ? t.seeds : -1],
+      [`<span class="sub" style="white-space:normal">${esc(t.msg || "")}</span>`, t.msg || ""]]), { limit: 40 })
+    : `<div class="empty">${only ? "No tracker problems." : "Waiting for the first tracker check."}</div>`;
+  breakdown("#tracker", data.dims.tracker.all, data.dim_totals.tracker, false, r => trLink(r.key) || esc(r.name), "Tracker");
+}
+
+const STATES = [["connected", "Connected"], ["firewalled", "Firewalled"], ["disconnected", "No connection"], ["stopped", "qBittorrent not running"], ["off", "Computer off / asleep"]];
+function uptime() {
+  const d = data, u = d.uptime, t = u.totals, all = STATES.reduce((a, [k]) => a + t[k], 0) || 1;
+  const run = t.connected + t.firewalled + t.disconnected, on = all - t.off;
+  $("#u-run").textContent = (run / all * 100).toFixed(1) + "%";
+  $("#u-run-sub").textContent = `${dur(run)} of ${dur(all)}` + (t.off > 60 ? ` · ${on ? Math.round(run / on * 100) : 0}% while the computer was on` : "");
+  $("#u-conn").textContent = run ? (t.connected / run * 100).toFixed(1) + "%" : "–";
+  $("#u-conn-sub").textContent = run ? `of running time · firewalled ${dur(t.firewalled)}, no connection ${dur(t.disconnected)}` : "";
+  $("#u-sess").textContent = d.qbt_started ? dur(d.now - d.qbt_started) : "Not running";
+  $("#u-sess-sub").textContent = d.qbt_started ? "since " + new Date(d.qbt_started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  $("#u-legend").innerHTML = STATES.map(([k, n]) => `<span><span class="sq" style="background:var(--st-${k})"></span>${n}</span>`).join("");
+  $("#u-from").textContent = u.timeline.length ? label(u.timeline[0].b, u.hourly) + (u.since > d.start ? " (uptime recording started)" : "") : "";
+  $("#u-to").textContent = d.end < d.now - 3600 ? label(u.timeline[u.timeline.length - 1]?.b || "", u.hourly) : "now";
+  $("#strip").innerHTML = u.timeline.map((b, i) => {
+    const sum = STATES.reduce((a, [k]) => a + b[k], 0) || 1;
+    return `<div class="col" data-i="${i}">${STATES.filter(([k]) => b[k] > 0).map(([k]) => `<div style="flex:${b[k] / sum};background:var(--st-${k})"></div>`).join("")}</div>`;
+  }).join("");
+  $("#strip").onmousemove = e => {
+    const col = e.target.closest(".col"); if (!col) return hideTip();
+    const b = u.timeline[+col.dataset.i];
+    showTip(e, `<b>${label(b.b, u.hourly, true)}</b>` + (STATES.filter(([k]) => b[k] > 0).map(([k, n]) => `<div><i style="background:var(--st-${k})"></i>${n}: ${dur(b[k])}</div>`).join("") || "No data"));
+  };
+  $("#strip").onmouseleave = hideTip;
+}
+
+// =========================================================== HALL OF FAME
+// [key, title, format, bar color, shows when the peak happened]
+const FAME = [
+  ["upload", "Most uploaded", bytes, "var(--up)"],
+  ["download", "Most downloaded", bytes, "var(--down)"],
+  ["transfer", "Most transferred (upload + download)", bytes, "var(--aqua)"],
+  ["up_peak", "Fastest upload", speed, "var(--up)", true],
+  ["dl_peak", "Fastest download", speed, "var(--down)", true],
+  ["tot_peak", "Fastest upload + download together", speed, "var(--aqua)", true],
+  ["up_avg", "Highest average upload speed", speed, "var(--up)"],
+  ["peers_peak", "Most peers connected at once", num, "var(--violet)", true],
+  ["peers_new", "Most new peer connections", num, "var(--violet)"],
+  ["countries", "Most countries uploaded to", num, "var(--violet)"],
+  ["torrents_active", "Most torrents uploading", num, "var(--up)"],
+  ["blocked", "Most blocked connection attempts", num, "var(--violet)"],
+];
+const FAME_ALL = [["top_torrents", "Most uploaded torrents (all time)"], ["top_ratio", "Highest ratio (all time)"], ["top_countries", "Top countries uploaded to (all time)"]];
+function initFame() {
+  const b = $('.board[data-tab="fame"]');
+  [...FAME, ...FAME_ALL].forEach(([k, title]) => b.insertAdjacentHTML("beforeend",
+    `<section class="card half" data-card="fm-${k}" data-title="${esc(title)}"><h2>${esc(title)}</h2><div class="standing" id="fm-${k}-now"></div><div class="fame-t" id="fm-${k}"></div><p class="note" id="fm-${k}-note" hidden></p></section>`));
+}
+let fame = null, fameKey = "", fameAt = 0;
+async function renderFame() {
+  pressed("#fame-unit", "u", st.u);
+  const key = st.u + "|" + st.f;
+  if (!fame || fameKey !== key || Date.now() - fameAt > 60000) {
+    const q = new URLSearchParams({ unit: st.u }); if (st.f) q.set("f", st.f);
+    try { const r = await fetch("/api/fame?" + q); if (!r.ok) throw 0; fame = await r.json(); fameKey = key; fameAt = Date.now(); }
+    catch { $("#fame-note").textContent = "Couldn't load the rankings."; return; }
+  }
+  drawFame(); restoreSorts();
+}
+const weekStart = d => new Date(d.getFullYear(), d.getMonth(), d.getDate() - (d.getDay() + 6) % 7);
+function unitSpan(t0) {
+  const d = new Date(t0 * 1000), u = fame.unit;
+  const a = u === "day" ? new Date(d.getFullYear(), d.getMonth(), d.getDate()) : u === "week" ? weekStart(d) : new Date(d.getFullYear(), d.getMonth(), 1);
+  const b = u === "day" ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + 1) : u === "week" ? new Date(a.getFullYear(), a.getMonth(), a.getDate() + 7) : new Date(a.getFullYear(), a.getMonth() + 1, 1);
+  return [a, b];
+}
+function unitName(t0) {
+  const [a] = unitSpan(t0), u = fame.unit;
+  return u === "day" ? a.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+    : u === "week" ? "Week of " + a.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
+    : a.toLocaleDateString([], { month: "long", year: "numeric" });
+}
+const MEDAL = ["🥇", "🥈", "🥉"];
+const rankCell = i => [MEDAL[i] || String(i + 1), i + 1];
+function drawFame() {
+  const F = fame, u = F.unit, word = { day: "day", week: "week", month: "month" }[u], cur = { day: "Today", week: "This week", month: "This month" }[u];
+  const units = F.upload.count || F.peers_new.count;
+  $("#fame-note").textContent = `All recorded history since ${dateStr(F.since)}, ranked by ${word}. Click a ${word} to see it on the Overview tab.` +
+    (units < 10 ? ` Only ${plural(units, word)} recorded so far, so the lists fill up over time.` : "") +
+    (F.filtered ? " The filter applies to the upload, download and torrent rankings." : "");
+  FAME.forEach(([k, title, fmt, color, withAt]) => {
+    const R = F[k], el = $("#fm-" + k), note = $("#fm-" + k + "-note");
+    const late = (k === "peers_peak" || k === "tot_peak" || k === "dl_peak" || k === "up_peak") && F.fame_since > F.since + 86400;
+    note.hidden = !late && k !== "up_avg";
+    note.textContent = (k === "up_avg" ? `Average over the time qBittorrent was running; ${word}s with under an hour of it are left out. ` : "") +
+      (late ? (k === "peers_peak" || k === "tot_peak" ? "Recorded" : "Exact times recorded") + " from " + dateStr(F.fame_since) + " on." : "");
+    if (!R.top.length) {
+      el.innerHTML = `<div class="empty">${k === "download" || k === "dl_peak" ? "No downloads recorded yet." : "Nothing recorded yet."}</div>`;
+      $("#fm-" + k + "-now").textContent = ""; return;
+    }
+    const max = R.top[0].v || 1;
+    $("#fm-" + k + "-now").innerHTML = R.current ? `${cur}: <b>#${R.current.rank}</b> of ${num(R.count)} · ${fmt(R.current.v)}` +
+      (R.current.rank > 1 ? ` · ${fmt(R.top[0].v - R.current.v)} short of #1` : " · a new record!")
+      : `${cur} isn't on the list yet`;
+    el.innerHTML = table(["#", word[0].toUpperCase() + word.slice(1), title.replace(/^(Most|Fastest|Highest) /, "").replace(/^./, c => c.toUpperCase()).replace(/ \(.*\)$/, ""), ...(withAt ? ["When"] : [])],
+      R.top.map((r, i) => {
+        const [a, b] = unitSpan(r.t0);
+        return [rankCell(i),
+          [`<a class="lnk" href="#" data-zoom="${a / 1000}-${b / 1000}" title="Show this ${word} on the Overview tab">${esc(unitName(r.t0))}</a>` + (r.k === F.current ? ` <span class="badge now">${cur.toLowerCase()}</span>` : ""), r.t0],
+          [`<span class="cellbar" style="width:${(r.v / max * 70).toFixed(1)}px;background:${color}"></span>${fmt(r.v)}`, r.v],
+          ...(withAt ? [[moment(r.at, r.h, u !== "day") || "–", r.at || r.h || 0]] : [])];
+      }), { limit: 10 });
+  });
+  const tl = t => `<a class="lnk" href="#" data-open="t:${esc(t.hash)}">${esc(t.name)}</a>`;
+  const list = (k, head, rows) => $("#fm-" + k).innerHTML = rows.length ? table(head, rows, { limit: 10 }) : `<div class="empty">Nothing recorded yet.</div>`;
+  list("top_torrents", ["#", "Torrent", "Uploaded", "Ratio"], F.top_torrents.map((t, i) => [rankCell(i), [tl(t), t.name], B(t.v), [(t.ratio || 0).toFixed(1), t.ratio || 0]]));
+  list("top_ratio", ["#", "Torrent", "Ratio", "Uploaded"], F.top_ratio.map((t, i) => [rankCell(i), [tl(t), t.name], [(t.v || 0).toFixed(1), t.v || 0], B(t.uploaded)]));
+  const ct = F.top_countries.reduce((a, c) => a + c.v, 0);
+  list("top_countries", ["#", "Country", "Uploaded", "New connections"], F.top_countries.map((c, i) => [rankCell(i), [cLink(c), c.name], [`${bytes(c.v)} <span class="sub">${pct(c.v, ct)}</span>`, c.v], [num(c.conns), c.conns]]));
+}
+
+// =========================================================== DETAIL DRAWER (torrent, country, ISP)
+let drawerReq = 0;
+async function openDetail(id, refresh) {
+  const k = id[0], v = id.slice(2), url = { t: "/api/torrent?hash=", c: "/api/country?cc=", i: "/api/isp?asn=" }[k];
+  if (!url || !v) return;
+  st.d = id; setHash();
+  const body = $("#dr-body"), dr = $("#drawer");
+  if (dr.hidden) { dr.hidden = $("#scrim").hidden = false; document.body.style.overflow = "hidden"; $("#dr-close").focus(); }
+  if (!refresh || !body.innerHTML) { body.innerHTML = `<div class="empty" style="padding-top:40px">Loading…</div>`; dr.scrollTop = 0; }
+  const me = ++drawerReq;
+  try {
+    const r = await fetch(url + encodeURIComponent(v) + "&" + rangeParams(false));
+    if (r.status === 404) throw new Error(k === "t" ? "This torrent isn't in qBittorrent any more." : "Nothing recorded for this yet.");
+    if (!r.ok) throw new Error("Couldn't load the details (HTTP " + r.status + ").");
+    const j = await r.json();
+    if (me !== drawerReq) return;
+    const top = dr.scrollTop;
+    ({ t: drawTorrent, c: drawCountry, i: drawIsp })[k](j);
+    restoreSorts();
+    if (refresh) dr.scrollTop = top;
+  } catch (e) { if (me === drawerReq) body.innerHTML = `<div class="empty" style="padding-top:40px">${esc(e.message)}</div>`; }
+}
+function closeDrawer() {
+  drawerReq++; st.d = ""; setHash(); hideTip();
+  $("#drawer").hidden = $("#scrim").hidden = true; document.body.style.overflow = "";
+}
+const tile = (label, value, sub = "") => `<div><div class="sub">${label}</div><div class="value">${value}</div>${sub ? `<div class="sub">${sub}</div>` : ""}</div>`;
+const rangeWord = j => data && data.period === "all" ? "since recording began" : data && data.period === "custom" ? "in the chosen range" : "in this period";
+// The per-torrent / per-country / per-ISP lists started later than the totals: say how much of the total they cover
+function coverage(j, covered, total, what) {
+  if (!(j.detail_since > j.start + 3600) || !total || covered >= total * 0.97) return;
+  const first = $("#dr-body .card");
+  first.insertAdjacentHTML("beforebegin", `<div class="banner cover"><span>ⓘ The ${what} below have only been recorded since <b>${dtStr(j.detail_since)}</b>.
+    They cover <b>${bytes(covered)}</b> of the <b>${bytes(total)}</b> uploaded ${rangeWord()}; the totals and the chart count everything.
+    Pick a period after that time for lists that add up.</span></div>`);
+}
+function drawTorrent(j) {
+  const t = j.torrent, L = j.live, P = j.props || {}, state = (L && L.state) || t.state;
+  const up = j.series.reduce((a, s) => a + s.up, 0), down = j.series.reduce((a, s) => a + s.down, 0);
+  const lim = L ? L.up_limit : 0, tags = (t.tags || "").split(",").map(x => x.trim()).filter(Boolean);
+  const host = (data && data.torrents.find(x => x.hash === t.hash) || {}).tracker;
+  const peers = (j.peers || []).sort((a, b) => b.up_speed - a.up_speed), anyDl = peers.some(p => p.dl_speed > 0);
+  const TS = { 0: "Disabled", 1: "Not contacted", 2: "Working", 3: "Updating", 4: "Not working" };
+  $("#dr-body").innerHTML = `
+    <div class="kicker">Torrent</div><h1>${esc(t.name)}</h1>
+    <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}</div>
+    <div class="acts act-only" data-hash="${esc(t.hash)}">
+      <button class="btn" data-dact="${isStopped(state) ? "start" : "stop"}">${isStopped(state) ? "Resume" : "Pause"}</button>
+      <button class="btn" data-dact="limit" data-lim="${lim || 0}">Upload limit: ${lim > 0 ? speed(lim) : "none"}…</button>
+      <button class="btn danger" data-dact="delete">Remove…</button>
+    </div>
+    <section class="card"><div class="mini-tiles">
+      ${tile("Uploaded " + rangeWord(), bytes(up), down ? "downloaded " + bytes(down) : "")}
+      ${tile("Uploaded all time", bytes(P.total_uploaded ?? t.uploaded), "ratio " + (L ? L.ratio : t.ratio || 0).toFixed(2))}
+      ${tile("Size", bytes(t.size), t.size ? (((P.total_uploaded ?? t.uploaded) / t.size).toFixed(1) + "× uploaded") : "")}
+      ${tile("Seeding time", dur(P.seeding_time ?? t.seeding_time), j.seed ? dur(j.seed) + " " + rangeWord() : "")}
+      ${tile("Swarm", `${num(L ? L.num_complete : t.num_complete)} / ${num(L ? L.num_incomplete : t.num_incomplete)}`, "seeders / leechers")}
+      ${tile("Upload now", L ? speed(L.upspeed) : "–", L ? plural(L.num_leechs, "leecher") + " connected" : "")}
+    </div>
+    <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span>${down ? `<span><i style="background:var(--down)"></i>Downloaded</span>` : ""}</div>
+    <div class="chart" id="dr-chart"></div></section>
+    <section class="card"><h2>Countries <span class="sub">${rangeWord()}</span></h2><ul class="bars" id="dr-c"></ul></section>
+    <section class="card"><h2>Peer software</h2><ul class="bars" id="dr-cl"></ul></section>
+    <section class="card"><h2>ISPs</h2><ul class="bars" id="dr-isp"></ul></section>
+    <section class="card"><h2>Connected peers right now <span class="sub">${peers.length ? "(" + num(peers.length) + ")" : ""}</span></h2><div id="dr-peers"></div></section>
+    <section class="card"><h2>Trackers</h2><div id="dr-tr"></div></section>
+    ${j.live_error ? `<p class="note">Couldn't get live details from qBittorrent: ${esc(j.live_error)}</p>` : ""}
+
+    <p class="note">Added ${dateStr(t.added_on)}${P.save_path ? " · saved in " + esc(P.save_path) : ""}</p>`;
+  lineChart($("#dr-chart"), j.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])],
+    { hourly: j.hourly, fmt: bytes, area: true, height: 170, brush: brushTo });
+  const tu = j.country.reduce((a, r) => a + r.up, 0);
+  bars("#dr-c", j.country, "up", tu, "var(--up)", cLink);
+  coverage(j, tu, up, "countries, software and ISPs");
+  bars("#dr-cl", j.client, "up", j.client.reduce((a, r) => a + r.up, 0), "var(--up)", clientName);
+  bars("#dr-isp", j.isp, "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
+  $("#dr-peers").innerHTML = peers.length ? table(["Peer", "Country", "Software", "Found via", "Upload to them", ...(anyDl ? ["Download"] : []), "They have"],
+    peers.map(p => [[esc(p.ip), p.ip], [p.cc ? `<a class="lnk" href="#" data-open="c:${esc(p.cc)}">${flag(p.cc)}${esc(p.country || p.cc)}</a>` : "", p.country || ""], [esc(p.client) + (p.client === "Unknown" ? infoBtn(UNKNOWN_INFO) : ""), p.client || ""], [esc(p.source), p.source],
+      [speed(p.up_speed), p.up_speed], ...(anyDl ? [[speed(p.dl_speed), p.dl_speed]] : []), [Math.round(p.progress * 100) + "%", p.progress]]), { limit: 15 })
+    : `<div class="empty">${j.live_error ? "" : "No peers connected."}</div>`;
+  const trs = j.trackers || [];
+  $("#dr-tr").innerHTML = trs.length ? table(["Tracker", "Status", "Seeds", "Leechers", "Message"],
+    trs.map(x => [[esc(x.host), x.host], [x.status === 4 ? `<span style="color:var(--danger)">${TS[x.status]}</span>` : TS[x.status] || "?", x.status], [x.seeds >= 0 ? num(x.seeds) : "–", x.seeds], [x.leeches >= 0 ? num(x.leeches) : "–", x.leeches],
+      [`<span class="sub" style="white-space:normal">${esc(x.msg)}</span>`, x.msg]]), { limit: 8 }) : `<div class="empty">No trackers (DHT/PEX only).</div>`;
+}
+function drawCountry(j) {
+  const T = j.totals, kind = Object.fromEntries(j.kind.map(r => [r.key, r]));
+  const share = k => T.up ? pct((kind[k] || {}).up || 0, T.up) : "–";
+  $("#dr-body").innerHTML = `
+    <div class="kicker">Country</div><h1>${flag(j.cc)}${esc(j.name)}</h1>
+    <section class="card"><div class="mini-tiles">
+      ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload")}
+      ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads") : ""}
+      ${tile("New connections", num(T.conns))}
+      ${tile("Via known VPNs", share("vpn"), "of upload · servers " + share("dc"))}
+      ${tile("Blocked attempts", num(j.blocked), "by your IP filter")}
+    </div>
+    <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span>${T.down ? `<span><i style="background:var(--down)"></i>Downloaded</span>` : ""}</div>
+    <div class="chart" id="dr-chart"></div></section>
+    <section class="card"><h2>Top ISPs</h2><ul class="bars" id="dr-isp"></ul></section>
+    <section class="card"><h2>Torrents they downloaded most</h2><div id="dr-t"></div></section>
+    <section class="card"><h2>VPN or home connection?</h2><div id="dr-kind"></div></section>
+    <section class="card"><h2>Peer software</h2><div id="dr-cl"></div></section>
+    <section class="card"><h2>How peers were found</h2><div id="dr-src"></div></section>
+`;
+  lineChart($("#dr-chart"), j.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])],
+    { hourly: j.hourly, fmt: bytes, area: true, height: 170, brush: brushTo });
+  bars("#dr-isp", j.isp, "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
+  $("#dr-t").innerHTML = torrentList(j.torrents);
+  const sum = rows => rows.reduce((a, r) => ({ up: a.up + r.up, down: a.down + r.down, conns: a.conns + r.conns }), { up: 0, down: 0, conns: 0 });
+  breakdown("#dr-kind", j.kind, sum(j.kind), true, undefined, "Connection type");
+  breakdown("#dr-cl", j.client, sum(j.client), true, clientName, "Client");
+  breakdown("#dr-src", j.source, sum(j.source), true, undefined, "Source");
+  coverage(j, j.isp.reduce((a, r) => a + r.up, 0), T.up, "ISPs, torrents, connection types and software");
+}
+function drawIsp(j) {
+  const T = j.totals;
+  $("#dr-body").innerHTML = `
+    <div class="kicker">ISP / network</div><h1>${esc(j.name)}<span class="badge">${esc(j.kind_name)}</span></h1>
+    <p class="sub" style="margin:6px 0 0">AS${esc(j.asn)}${j.as_cc ? " · registered in " + flag(j.as_cc.toLowerCase()) + esc(j.as_cc.toUpperCase()) : ""}${j.as_name && j.as_name !== j.name ? " · " + esc(j.as_name) : ""}</p>
+    <section class="card"><div class="mini-tiles">
+      ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload")}
+      ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads") : ""}
+      ${tile("New connections", num(T.conns))}
+    </div>
+    <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span>${T.down ? `<span><i style="background:var(--down)"></i>Downloaded</span>` : ""}</div>
+    <div class="chart" id="dr-chart"></div></section>
+    <section class="card"><h2>Countries</h2><ul class="bars" id="dr-c"></ul></section>
+    <section class="card"><h2>Torrents they downloaded most</h2><div id="dr-t"></div></section>
+`;
+  lineChart($("#dr-chart"), j.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])],
+    { hourly: j.hourly, fmt: bytes, area: true, height: 170, brush: brushTo });
+  bars("#dr-c", j.countries, "up", j.countries.reduce((a, r) => a + r.up, 0), "var(--up)", cLink);
+  coverage(j, j.countries.reduce((a, r) => a + r.up, 0), T.up, "countries and torrents");
+  $("#dr-t").innerHTML = torrentList(j.torrents);
+}
+function torrentList(list) {
+  if (!list.length) return `<div class="empty">No data yet.</div>`;
+  const anyDown = list.some(t => t.down > 0), tot = list.reduce((a, t) => a + t.up, 0);
+  return table(["Torrent", "Uploaded", ...(anyDown ? ["Downloaded"] : [])],
+    list.map(t => [[`<a class="lnk" href="#" data-open="t:${esc(t.hash)}">${esc(t.name)}</a>`, t.name], [`${bytes(t.up)} <span class="sub">${pct(t.up, tot)}</span>`, t.up], ...(anyDown ? [B(t.down)] : [])]), { limit: 10 });
+}
+
+// =========================================================== ACTIONS (pause, resume, limits, remove)
+const selected = new Set();
+async function post(path, body) {
+  const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-QBT-Stats": "1" }, body: JSON.stringify(body || {}) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
+  return j;
+}
+function toast(msg, undo, bad) {
+  const el = document.createElement("div");
+  el.className = "toast" + (bad ? " bad" : "");
+  el.innerHTML = `<span>${esc(msg)}</span>` + (undo ? `<button class="btn small">Undo</button>` : "");
+  if (undo) el.querySelector("button").onclick = () => { el.remove(); undo(); };
+  $("#toasts").appendChild(el);
+  setTimeout(() => el.remove(), undo ? 8000 : 5000);
+}
+const tByHash = h => (data && data.torrents.find(t => t.hash === h)) || null;
+async function runAction(action, hashes, extra = {}, quiet) {
+  try {
+    await post("/api/action", { action, hashes, ...extra });
+  } catch (e) { toast("Couldn't do that: " + e.message, null, true); return; }
+  const n = plural(hashes.length, "torrent");
+  if (!quiet) {
+    if (action === "stop" || action === "start") {
+      const back = action === "stop" ? "start" : "stop";
+      toast((action === "stop" ? "Paused " : "Resumed ") + n, () => runAction(back, hashes, {}, true).then(() => toast("Undone")));
+    } else if (action === "delete") toast(`Removed ${n}` + (extra.delete_files ? " and deleted the files" : " (files kept on disk)"));
+    else if (action === "set_up_limit") toast(extra.limit ? "Global upload limit set to " + speed(extra.limit) : "Global upload limit removed");
+    else toast(extra.limit ? `Upload limit of ${speed(extra.limit)} set for ${n}` : `Upload limit removed for ${n}`);
+  }
+  if (data) {   // show the change at once; the next collection (every 30 s) confirms it
+    if (action === "delete") { data.torrents = data.torrents.filter(t => !hashes.includes(t.hash)); hashes.forEach(h => selected.delete(h)); }
+    if (action === "stop" || action === "start") data.torrents.forEach(t => { if (hashes.includes(t.hash)) t.state = action === "stop" ? "stoppedUP" : "queuedUP"; });
+    if (action === "set_up_limit") data.speed.limit_now = extra.limit;
+    render();
+  }
+  if (st.d.startsWith("t:") && hashes.includes(st.d.slice(2))) action === "delete" ? closeDrawer() : openDetail(st.d, true);
+  if (liveWanted()) pollLive();
+}
+function updateActionBar() {
+  const n = selected.size, bar = $("#actionbar");
+  bar.hidden = !n;
+  if (!n) return;
+  const ts = [...selected].map(tByHash).filter(Boolean), size = ts.reduce((a, t) => a + t.size, 0);
+  $("#ab-n").textContent = `${num(n)} selected · ${bytes(size)}`;
+  $$(".pick").forEach(c => { c.checked = selected.has(c.dataset.h); c.closest("tr").classList.toggle("picked", c.checked); });
+}
+function dialog(html, onOk) {
+  const d = $("#dlg");
+  d.innerHTML = html;
+  d.querySelector("[data-cancel]").onclick = () => d.close();
+  d.querySelector("form").onsubmit = e => { e.preventDefault(); d.close(); onOk(d); };
+  d.showModal();
+}
+function removeDialog(hashes) {
+  const ts = hashes.map(h => tByHash(h) || { hash: h, name: h, size: 0, seeds: -1 });
+  const size = ts.reduce((a, t) => a + t.size, 0), few = ts.filter(t => t.seeds >= 0 && t.seeds <= 3).length;
+  dialog(`<form method="dialog">
+    <h2>Remove ${ts.length === 1 ? "this torrent" : plural(ts.length, "torrent")} from qBittorrent?</h2>
+    <ul>${ts.slice(0, 12).map(t => `<li>${esc(t.name)} <span class="sub">${bytes(t.size)}</span></li>`).join("")}${ts.length > 12 ? `<li class="sub">and ${num(ts.length - 12)} more</li>` : ""}</ul>
+    ${few ? `<div class="warnbox">${ts.length === 1 ? "This torrent has" : `${num(few)} of these have`} 3 or fewer seeders. You may be one of the last copies.</div>` : ""}
+    <label style="display:block;margin-top:14px"><input type="checkbox" name="files"> Also delete the files from disk (${bytes(size)})</label>
+    <p class="sub" id="rm-note">The files stay on disk. You can add the torrent again later.</p>
+    <div class="row"><button type="button" class="btn" data-cancel autofocus>Cancel</button><button class="btn danger" id="rm-ok">Remove</button></div></form>`,
+    d => runAction("delete", hashes, { delete_files: d.querySelector("[name=files]").checked }));
+  const cb = $("#dlg [name=files]");
+  cb.onchange = () => {
+    $("#rm-note").innerHTML = cb.checked ? `<span style="color:var(--danger)">${bytes(size)} of files will be deleted for good. This can't be undone.</span>` : "The files stay on disk. You can add the torrent again later.";
+    $("#rm-ok").textContent = cb.checked ? "Remove and delete files" : "Remove";
+  };
+}
+function limitDialog(hashes, current) {
+  const global = !hashes, MB = 1048576;
+  const what = global ? "Global upload limit" : hashes.length === 1 ? "Upload limit for this torrent" : `Upload limit for ${plural(hashes.length, "torrent")}`;
+  dialog(`<form method="dialog">
+    <h2>${what}</h2>
+    ${!global && hashes.length === 1 ? `<p class="sub" style="margin:-4px 0 10px">${esc((tByHash(hashes[0]) || {}).name || "")}</p>` : ""}
+    ${current != null ? `<p class="sub">Now: ${current > 0 ? speed(current) : "no limit"}</p>` : ""}
+    <label>Limit <input type="number" name="v" min="0" step="0.1" value="${current > 0 ? +(current / MB).toFixed(2) : ""}" placeholder="no limit" style="width:120px" autofocus> MB/s</label>
+    <p class="sub">Leave it empty or 0 for no limit.${global ? " This caps all torrents together." : " This caps each torrent on its own; the global limit still applies."}</p>
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Set limit</button></div></form>`,
+    d => {
+      const limit = Math.max(0, Math.round((parseFloat(d.querySelector("[name=v]").value) || 0) * MB));
+      global ? runAction("set_up_limit", [], { limit }) : runAction("set_torrent_up_limit", hashes, { limit });
+    });
+}
+
+// =========================================================== CUSTOMIZABLE LAYOUT
+const LKEY = "qbt-stats-layout";
+let layout;
+try { layout = JSON.parse(localStorage.getItem(LKEY)) || {}; } catch { layout = {}; }
+layout = { order: layout.order || {}, hidden: layout.hidden || [], pinned: layout.pinned || [] };
+const saveLayout = () => localStorage.setItem(LKEY, JSON.stringify(layout));
+function initLayout() {
+  $$("[data-card]").forEach((c, i) => {
+    c.dataset.home = c.parentElement.dataset.tab;
+    c.dataset.def = i;
+    const bar = document.createElement("div");
+    bar.className = "cz";
+    bar.innerHTML = `<span class="grip" aria-hidden="true">⠿</span><span class="t">${esc(c.dataset.title)}</span>
+      <button data-cz="up" aria-label="Move up">↑</button><button data-cz="down" aria-label="Move down">↓</button>
+      <button data-cz="pin"></button><button data-cz="hide"></button>`;
+    c.prepend(bar);
+    c.addEventListener("dragstart", e => { if (!document.body.classList.contains("customizing")) return e.preventDefault(); dragEl = c; c.classList.add("dragging"); e.dataTransfer.effectAllowed = "move"; });
+    c.addEventListener("dragend", () => { c.classList.remove("dragging"); $$(".over").forEach(x => x.classList.remove("over")); if (dragEl) saveOrder(dragEl.parentElement); dragEl = null; });
+    c.addEventListener("dragover", e => {
+      if (!dragEl || dragEl === c || dragEl.parentElement !== c.parentElement) return;
+      e.preventDefault();
+      const r = c.getBoundingClientRect(), half = c.classList.contains("half") && dragEl.classList.contains("half");
+      const after = half ? e.clientX > r.left + r.width / 2 : e.clientY > r.top + r.height / 2;
+      c.parentElement.insertBefore(dragEl, after ? c.nextSibling : c);
+    });
+  });
+  applyLayout();
+}
+let dragEl = null;
+function applyLayout() {
+  $$(".board[data-tab]").forEach(b => {
+    const ord = layout.order[b.dataset.tab] || [];
+    const rank = c => { const i = ord.indexOf(c.dataset.card); return i < 0 ? 1000 + +c.dataset.def : i; };
+    $$(`[data-card][data-home="${b.dataset.tab}"]`).filter(c => !layout.pinned.includes(c.dataset.card))
+      .sort((x, y) => rank(x) - rank(y)).forEach(c => b.appendChild(c));
+  });
+  layout.pinned.forEach(id => { const c = $(`[data-card="${id}"]`); if (c) $("#pinned").appendChild(c); });
+  $$("[data-card]").forEach(c => {
+    const id = c.dataset.card, hid = layout.hidden.includes(id), pin = layout.pinned.includes(id);
+    c.classList.toggle("is-hidden", hid);
+    const ph = c.querySelector('[data-cz="hide"]'), pp = c.querySelector('[data-cz="pin"]');
+    ph.textContent = hid ? "Show" : "Hide"; ph.classList.toggle("on", hid);
+    pp.textContent = pin ? "Unpin" : "Pin to Overview"; pp.classList.toggle("on", pin); pp.hidden = c.dataset.home === "overview";
+    c.draggable = document.body.classList.contains("customizing");
+  });
+  updatePinned();
+}
+function updatePinned() {
+  const any = !!$("#pinned > [data-card]"), visible = $$("#pinned > [data-card]").some(c => !c.classList.contains("is-hidden"));
+  $("#pinned-wrap").hidden = st.tab !== "overview" || !any || (!visible && !document.body.classList.contains("customizing"));
+}
+function saveOrder(board) {
+  if (board.id === "pinned") layout.pinned = $$("#pinned > [data-card]").map(c => c.dataset.card);
+  else layout.order[board.dataset.tab] = [...board.children].filter(c => c.dataset.card).map(c => c.dataset.card);
+  saveLayout();
+}
+function czAction(btn) {
+  const c = btn.closest("[data-card]"), id = c.dataset.card, b = c.parentElement, what = btn.dataset.cz;
+  if (what === "up" && c.previousElementSibling) { b.insertBefore(c, c.previousElementSibling); saveOrder(b); }
+  if (what === "down" && c.nextElementSibling) { b.insertBefore(c.nextElementSibling, c); saveOrder(b); }
+  if (what === "hide") { layout.hidden = layout.hidden.includes(id) ? layout.hidden.filter(x => x !== id) : [...layout.hidden, id]; saveLayout(); applyLayout(); }
+  if (what === "pin") {
+    layout.pinned = layout.pinned.includes(id) ? layout.pinned.filter(x => x !== id) : [...layout.pinned, id];
+    saveLayout(); applyLayout();
+    if (data) render();
+    if (liveWanted()) startLive();
+    toast(layout.pinned.includes(id) ? `“${c.dataset.title}” is now pinned to the top of Overview` : `“${c.dataset.title}” is back in its own tab`);
+  }
+  btn.focus();
+}
+function setCustomizing(on) {
+  document.body.classList.toggle("customizing", on);
+  $("#customize").textContent = on ? "Done" : "Customize";
+  $("#customize").setAttribute("aria-pressed", on);
+  $("#reset-layout").hidden = $("#cz-note").hidden = !on;
+  applyLayout();
+}
+
+// =========================================================== building blocks
+// A cell is either HTML, or [HTML, value to sort by]. Click a header to sort: numbers biggest first, text A–Z;
+// click again to reverse. o.limit shows only the first rows, with a "Show all" button. o.sel adds tick boxes (torrent hashes).
+const B = v => [bytes(v), v || 0];
+const N = t => [nameCell(t), t.name];
+function table(head, rows, o = {}) {
+  const lim = o.limit || 0, sel = canAct() && o.sel, off = sel ? 1 : 0;
+  const td = c => Array.isArray(c) ? `<td data-v="${esc(c[1])}">${c[0]}</td>` : `<td>${c}</td>`;
+  const pick = h => `<td class="selc"><input type="checkbox" class="pick" data-h="${esc(h)}"${selected.has(h) ? " checked" : ""} aria-label="Select"></td>`;
+  return `<table class="sortable" data-limit="${lim}"><thead><tr>${sel ? `<th class="selc nosort"><input type="checkbox" class="pick-all" aria-label="Select all shown rows"></th>` : ""}` +
+    head.map((h, i) => `<th tabindex="0" data-i="${i + off}" title="Sort by ${esc(h.replace(/<[^>]+>/g, "") || "name")}">${h}</th>`).join("") + `</tr></thead>` +
+    `<tbody>${rows.map((r, i) => `<tr data-o="${i}"${sel && selected.has(sel[i]) ? ' class="picked"' : ""}>${sel ? pick(sel[i]) : ""}${r.map(td).join("")}</tr>`).join("")}</tbody></table>` +
+    (lim && rows.length > lim ? `<button class="btn more-btn">Show all ${num(rows.length)}</button>` : "");
+}
+const sorts = {}, expanded = new Set();   // remembered per table (by its container's id) across refreshes
+const tableKey = t => t.parentElement.id || "";
+const cellVal = td => td ? td.dataset.v ?? td.textContent.trim() : "";
+const numericCol = (t, i) => [...t.tBodies[0].rows].some(r => { const v = r.cells[i]?.dataset.v; return v != null && v !== "" && isFinite(v); });
+function sortTable(t, i, dir) {
+  const body = t.tBodies[0], numeric = numericCol(t, i);
+  [...body.rows].sort((a, b) => {
+    const x = cellVal(a.cells[i]), y = cellVal(b.cells[i]);
+    const c = numeric ? (parseFloat(x) || 0) - (parseFloat(y) || 0) : x.localeCompare(y, undefined, { numeric: true, sensitivity: "base" });
+    return c * dir || a.dataset.o - b.dataset.o;
+  }).forEach(r => body.appendChild(r));
+  t.querySelectorAll("th:not(.nosort)").forEach(h => { const j = +h.dataset.i; h.classList.toggle("asc", j === i && dir > 0); h.classList.toggle("desc", j === i && dir < 0);
+    j === i ? h.setAttribute("aria-sort", dir > 0 ? "ascending" : "descending") : h.removeAttribute("aria-sort"); });
+  applyLimit(t);
+}
+function applyLimit(t) {
+  const lim = +t.dataset.limit, open = expanded.has(tableKey(t));
+  [...t.tBodies[0].rows].forEach((r, j) => r.hidden = !!lim && !open && j >= lim);
+  const b = t.nextElementSibling;
+  if (b && b.classList.contains("more-btn")) b.textContent = open ? "Show fewer" : `Show all ${num(t.tBodies[0].rows.length)}`;
+}
+function onSort(th) {
+  const t = th.closest("table"), key = tableKey(t), i = +th.dataset.i, cur = sorts[key];
+  const dir = cur && cur.i === i ? -cur.dir : numericCol(t, i) ? -1 : 1;
+  sorts[key] = { i, dir };
+  sortTable(t, i, dir);
+}
+function restoreSorts() {
+  $$("table.sortable").forEach(t => {
+    const s = sorts[tableKey(t)];
+    s && t.querySelector(`th[data-i="${s.i}"]`) ? sortTable(t, s.i, s.dir) : applyLimit(t);
+  });
+}
+function bars(sel, list, f, total, color, labelFn, fmt = bytes) {
+  const el = $(sel);
+  list = list.filter(c => c[f] > 0).sort((a, b) => b[f] - a[f]);
+  if (!list.length) { el.innerHTML = `<li class="empty" style="display:block">No data yet.</li>`; return; }
+  const max = list[0][f] || 1;
+  el.innerHTML = list.map(c => `<li title="${esc(c.name)}: ${fmt(c[f])}"><span class="name">${labelFn(c)}</span>
+    <span><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${color}"></div></span>
+    <span class="num"><strong>${fmt(c[f])}</strong> · ${pct(c[f], total)}</span></li>`).join("");
+}
+function breakdown(sel, rows, t, showConns, nameFn = r => esc(r.name), first = "") {
+  const el = $(sel); t = t || {};
+  if (!rows.length) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
+  const showDown = rows.some(r => r.down > 0);   // pure seeding: leave out the empty "Downloaded" column
+  const mu = Math.max(1, ...rows.map(r => r.up)), md = Math.max(1, ...rows.map(r => r.down));
+  const cell = (v, m, tot, c) => `<span class="cellbar" style="width:${(v / m * 70).toFixed(1)}px;background:${c}"></span>${bytes(v)} <span class="sub">${pct(v, tot)}</span>`;
+  el.innerHTML = table([first, "Uploaded", ...(showDown ? ["Downloaded"] : []), ...(showConns ? ["New connections"] : [])],
+    rows.map(r => [[nameFn(r), r.name], [cell(r.up, mu, t.up, "var(--up)"), r.up], ...(showDown ? [[cell(r.down, md, t.down, "var(--down)"), r.down]] : []),
+      ...(showConns ? [[`${num(r.conns)} <span class="sub">${pct(r.conns, t.conns)}</span>`, r.conns]] : [])]));
+}
+function label(b, hourly, long) {
+  if (!b) return "";
+  const d = new Date(b.replace(" ", "T") + (b.length === 10 ? "T00:00" : ""));
+  if (hourly) return long ? d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString([], long ? { weekday: "short", month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" });
+}
+function niceStep(span, fmt) {  // ~4 gridlines at round numbers of the unit the labels use
+  const base = fmt === num ? 1000 : 1024;
+  const mag = Math.pow(base, Math.max(0, Math.floor(Math.log(span) / Math.log(base))));
+  const raw = span / mag / 4, p10 = Math.pow(10, Math.floor(Math.log10(raw)));
+  return [1, 2, 2.5, 5, 10].map(s => s * p10).find(s => s >= raw) * mag;
+}
+// o: hourly, fmt, area, height, minZero, labelFn(b, long), brush(fromBucket, toBucket, hourly) = drag to pick a range
+function lineChart(el, series, lines, o) {
+  const H = o.height || 230, L = 70, R = 12, T = 10, Bm = 26, n = series.length;
+  if (!n) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
+  const lab = o.labelFn || ((b, long) => label(b, o.hourly, long));
+  el.innerHTML = `<svg style="height:${H}px"></svg>`;
+  const svg = el.querySelector("svg"), W = el.clientWidth || 900;
+  const vals = series.flatMap(s => lines.map(l => s[l.k] || 0));
+  let lo = 0, hi = Math.max(1, ...vals);
+  if (o.minZero === false) { lo = Math.min(...vals); const pad = (hi - lo) * 0.2 || hi * 0.01; lo = Math.max(0, lo - pad); hi += pad; }
+  const step = niceStep(hi - lo, o.fmt), base = Math.floor(lo / step) * step, top = Math.ceil(hi / step) * step;
+  const x = i => L + (n <= 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1)), y = v => T + (H - T - Bm) * (1 - (v - base) / (top - base || 1));
+  let g = "";
+  for (let k = 0; base + k * step <= top * 1.0001 && k < 12; k++) { const v = base + k * step;
+    g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${o.fmt(v)}</text>`; }
+  const every = Math.ceil(n / 8);
+  series.forEach((s, i) => { if (i % every === 0) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${lab(s.b)}</text>`; });
+  const path = k => series.map((s, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(s[k] || 0).toFixed(1)).join("");
+  lines.slice().reverse().forEach(l => {
+    if (o.area) g += `<path d="${path(l.k)}L${x(n - 1)},${y(base)}L${x(0)},${y(base)}Z" fill="${l.c}" opacity=".10"/>`;
+    g += `<path d="${path(l.k)}" fill="none" stroke="${l.c}" stroke-width="2" stroke-linejoin="round"/>`;
+    if (n === 1) g += `<circle cx="${x(0)}" cy="${y(series[0][l.k] || 0)}" r="4" fill="${l.c}"/>`;
+  });
+  const brush = o.brush && n > 1;
+  if (brush) g += `<rect class="brush" y="${T}" height="${H - T - Bm}" width="0" visibility="hidden"/>`;
+  g += `<line class="xh" y1="${T}" y2="${H - Bm}" stroke="var(--text-secondary)" stroke-dasharray="3 3" visibility="hidden"/>`;
+  lines.forEach((l, j) => g += `<circle class="dot${j}" r="4" fill="${l.c}" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`);
+  g += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - Bm}" fill="transparent" class="hit${brush ? " brushable" : ""}"/>`;
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = g;
+  const hit = svg.querySelector(".hit"), xh = svg.querySelector(".xh"), dots = lines.map((_, j) => svg.querySelector(".dot" + j)), br = svg.querySelector(".brush");
+  const idx = e => { const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+    return Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, n - 1))))); };
+  let b0 = null;
+  hit.onmousemove = e => {
+    const i = idx(e), s = series[i];
+    xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
+    dots.forEach((d, j) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(s[lines[j].k] || 0)); d.setAttribute("visibility", "visible"); });
+    if (b0 != null) { const a = Math.min(b0, i), c = Math.max(b0, i); br.setAttribute("x", x(a)); br.setAttribute("width", Math.max(2, x(c) - x(a))); br.setAttribute("visibility", "visible"); }
+    showTip(e, `<b>${lab(s.b, true)}</b>` + lines.map(l => `<div><i style="background:${l.c}"></i>${l.n}: ${o.fmt(s[l.k] || 0)}</div>`).join("") +
+      (b0 != null ? `<div class="sub" style="margin-top:4px">Release to show ${esc(lab(series[Math.min(b0, i)].b, true))} – ${esc(lab(series[Math.max(b0, i)].b, true))}</div>` : ""));
+  };
+  hit.onmouseleave = () => { xh.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); hideTip();
+    if (br) { b0 = null; br.setAttribute("visibility", "hidden"); } };
+  if (brush) {
+    hit.onmousedown = e => { if (e.button === 0) { e.preventDefault(); b0 = idx(e); } };
+    hit.onmouseup = e => {
+      if (b0 == null) return;
+      const i = idx(e), a = Math.min(b0, i), c = Math.max(b0, i);
+      b0 = null; br.setAttribute("visibility", "hidden");
+      if (c > a) { hideTip(); o.brush(series[a].b, series[c].b, o.hourly); }
+    };
+  }
+}
+
+// =========================================================== events
+function showTab() {
+  pressed("#tabs", "t", st.tab);
+  $$(".board[data-tab]").forEach(el => el.hidden = el.dataset.tab !== st.tab);
+  updatePinned();
+  if (data) render();
+  startLive();
+}
+const onBtn = (sel, fn) => $(sel).onclick = e => { const b = e.target.closest("button"); if (b) { fn(b.dataset); setHash(); } };
+onBtn("#tabs", d => { st.tab = d.t; showTab(); });
+onBtn("#periods", d => {
+  st.p = d.p;
+  if (d.p === "custom") {
+    if (!st.from || !st.to) { const now = Math.floor(Date.now() / 1000); st.from = String(dayStart(isoDay(now - 6 * 86400))); st.to = String(now); }
+  } else st.from = st.to = "";
+  load();
+});
+onBtn("#map-metric", d => { st.m = d.m; renderMap(); });
+onBtn("#fame-unit", d => { st.u = d.u; renderFame(); });
+$("#theme").onchange = e => {
+  try { localStorage.setItem("qbt-stats-theme", e.target.value); } catch {}
+  applyTheme(); if (data) render();
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { applyTheme(); if (data) render(); });
+onBtn("#dead-days", d => { st.dd = d.d; renderLibrary(); restoreSorts(); updateActionBar(); });
+const onDates = () => {
+  const f = $("#from").value, t = $("#to").value;
+  if (!f || !t) return;
+  let a = dayStart(f), b = dayStart(t) + 86400;
+  if (b <= a) [a, b] = [dayStart(t), dayStart(f) + 86400];
+  st.p = "custom"; st.from = String(a); st.to = String(b); setHash(); load();
+};
+$("#from").onchange = onDates; $("#to").onchange = onDates;
+$("#filter").onchange = e => setFilter(e.target.value);
+let searchT = 0;
+$("#search").oninput = e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); setHash(); easterEgg(); if (data) render(); if (liveData) renderLive(); }, 180); };
+$("#tr-problems").onchange = () => { renderHealth(); restoreSorts(); };
+$("#customize").onclick = () => setCustomizing(!document.body.classList.contains("customizing"));
+$("#reset-layout").onclick = () => { if (confirm("Put every card back where it started, and show hidden cards again?")) { localStorage.removeItem(LKEY); location.reload(); } };
+$("#send-summary").onclick = async () => {
+  $("#summary-out").textContent = "Sending…";
+  try { const r = await post("/api/send-summary"); $("#summary-out").textContent = "Sent: " + r.text; }
+  catch { $("#summary-out").textContent = "Couldn't send it."; }
+};
+$("#dr-close").onclick = closeDrawer;
+$("#scrim").onclick = closeDrawer;
+
+let infoOpen = null;
+const infoText = b => b.dataset.info || (b.dataset.infoRef === "unknown" ? UNKNOWN_INFO : "");
+function showInfo(b) {
+  const r = b.getBoundingClientRect();
+  showTip({ clientX: r.right, clientY: r.bottom }, esc(infoText(b)), true);
+}
+document.addEventListener("mouseover", e => { const b = e.target.closest(".info"); if (b && !infoOpen) showInfo(b); });
+document.addEventListener("mouseout", e => { const b = e.target.closest(".info"); if (b && !infoOpen) { hideTip(); } });
+document.addEventListener("click", e => {
+  const ib = e.target.closest(".info");
+  if (ib) { e.preventDefault(); e.stopPropagation(); if (infoOpen === ib) { infoOpen = null; ib.classList.remove("on"); hideTip(); }
+    else { infoOpen?.classList.remove("on"); infoOpen = ib; ib.classList.add("on"); showInfo(ib); } return; }
+  if (infoOpen) { infoOpen.classList.remove("on"); infoOpen = null; hideTip(); }
+}, true);
+document.addEventListener("click", e => {
+  const th = e.target.closest("table.sortable th:not(.nosort)");
+  if (th) return onSort(th);
+  const more = e.target.closest(".more-btn");
+  if (more) { const t = more.previousElementSibling, k = tableKey(t); expanded.has(k) ? expanded.delete(k) : expanded.add(k); return applyLimit(t); }
+  const open = e.target.closest("[data-open]");
+  if (open) { e.preventDefault(); return openDetail(open.dataset.open); }
+  const zm = e.target.closest("[data-zoom]");
+  if (zm) {
+    e.preventDefault();
+    const [a, b] = zm.dataset.zoom.split("-");
+    Object.assign(st, { p: "custom", from: a, to: b, tab: "overview" }); setHash(); showTab(); load(); scrollTo(0, 0);
+    return;
+  }
+  const flt = e.target.closest("[data-filter]");
+  if (flt) { e.preventDefault(); return setFilter(flt.dataset.filter); }
+  const clr = e.target.closest("[data-clear]");
+  if (clr) { st[clr.dataset.clear] = ""; setHash(); easterEgg(); $("#search").value = st.q; return clr.dataset.clear === "f" ? load() : render(); }
+  const cz = e.target.closest("[data-cz]");
+  if (cz) return czAction(cz);
+  if (e.target.closest("[data-glimit]")) return limitDialog(null, liveData && liveData.ok ? liveData.up_limit : data && data.speed.limit_now);
+  const ab = e.target.closest("[data-act]");
+  if (ab) {
+    const hs = [...selected], a = ab.dataset.act;
+    if (a === "clear") { selected.clear(); return updateActionBar(); }
+    if (a === "limit") return limitDialog(hs);
+    if (a === "delete") return removeDialog(hs);
+    return runAction(a, hs);
+  }
+  const da = e.target.closest("[data-dact]");
+  if (da) {
+    const h = da.closest("[data-hash]").dataset.hash, a = da.dataset.dact;
+    if (a === "limit") return limitDialog([h], +da.dataset.lim);
+    if (a === "delete") return removeDialog([h]);
+    return runAction(a, [h]);
+  }
+});
+document.addEventListener("change", e => {
+  if (e.target.matches(".pick")) { e.target.checked ? selected.add(e.target.dataset.h) : selected.delete(e.target.dataset.h); updateActionBar(); }
+  if (e.target.matches(".pick-all")) {
+    const t = e.target.closest("table"), on = e.target.checked;
+    [...t.tBodies[0].rows].filter(r => !r.hidden).forEach(r => { const c = r.querySelector(".pick"); on ? selected.add(c.dataset.h) : selected.delete(c.dataset.h); });
+    updateActionBar();
+  }
+});
+document.addEventListener("keydown", e => {
+  if ((e.key === "Enter" || e.key === " ") && e.target.matches("table.sortable th:not(.nosort)")) { e.preventDefault(); onSort(e.target); }
+  if (e.key === "Escape" && !$("#dlg").open && !$("#drawer").hidden) closeDrawer();
+});
+addEventListener("hashchange", () => {
+  const old = { ...st }; readHash();
+  showTab();
+  if (old.p !== st.p || old.from !== st.from || old.to !== st.to || old.f !== st.f) load();
+  if (st.d && st.d !== old.d) openDetail(st.d); else if (!st.d && old.d) closeDrawer();
+});
+addEventListener("resize", () => { clearTimeout(window._r); window._r = setTimeout(() => data && render(), 200); });
+document.addEventListener("visibilitychange", () => { if (!document.hidden) { startLive(); if (data && Date.now() / 1000 - data.now > 60) load(); } });
+
+applyTheme();
+easterEgg();
+initFame();
+initLayout();
+showTab();
+load();
+setInterval(() => { if (!document.hidden) load(); }, 60000);
+</script>
+</body>
+</html>

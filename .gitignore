@@ -1,0 +1,18 @@
+# statistics and downloaded lookup data (when run from this folder)
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.db.new*
+*.tsv.gz*
+vpn-ipv4.txt
+datacenter-ipv4.txt
+*.log
+# Natural Earth source for scripts/build_world.py
+*.geojson
+__pycache__/
+*.pyc
+.DS_Store
+.claude/
+.vscode/
+.idea/
