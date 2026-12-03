@@ -23,11 +23,12 @@
     --st-off: #3a3a3a; --map-empty: #2e2e2e; --map-stroke: #191919; --ocean: #151a20; --danger: #f0605f;
   }
 }
+/* Wicked easter egg, light: blush pink page, emerald and pink marks */
 :root[data-easter="wicked"] {
-  color-scheme: dark;
-  --surface-0: #0c2116; --surface-1: #133222; --border: #2b5c3f; --text-primary: #fdeef5; --text-secondary: #d3aec2;
-  --grid: #1f4a33; --up: #ff6fae; --down: #6fdc8c; --aqua: #f9b8d6; --violet: #c79bff; --danger: #ff8a8a;
-  --map-empty: #1d3d2a; --map-stroke: #133222; --ocean: #0f281b; --st-off: #2b4a37;
+  color-scheme: light;
+  --surface-0: #fdf2f7; --surface-1: #ffffff; --border: #f2cde0; --text-primary: #1d2b22; --text-secondary: #6e5664;
+  --grid: #f7e3ec; --up: #e0458f; --down: #24985a; --aqua: #f08cbc; --violet: #8f5bd6; --danger: #c62828;
+  --map-empty: #f1e2e9; --map-stroke: #ffffff; --ocean: #eef7f1; --st-off: #e6d4dc;
 }
 :root[data-easter="wicked"] nav.seg button[aria-pressed="true"] { background: linear-gradient(90deg, #3fae5f, #ff6fae); }
 :root[data-easter="wicked"] h1::after { content: " 🌷"; }
@@ -51,6 +52,22 @@
     --text-primary: #efefef; --text-secondary: #9c9c9c; --grid: #2a2a2a;
     --up: #338ced; --down: #e76624; --aqua: #00a888; --violet: #9887ef;
     --st-off: #3a3a3a; --map-empty: #2e2e2e; --map-stroke: #191919; --ocean: #151a20; --danger: #f0605f;
+}
+/* Wicked easter egg, dark (chosen, or Auto on a dark system): emerald night with pink marks.
+   After the dark theme on purpose, so it wins over it. */
+:root[data-easter="wicked"][data-theme="dark"] {
+  color-scheme: dark;
+  --surface-0: #0c2116; --surface-1: #133222; --border: #2b5c3f; --text-primary: #fdeef5; --text-secondary: #d3aec2;
+  --grid: #1f4a33; --up: #ff6fae; --down: #6fdc8c; --aqua: #f9b8d6; --violet: #c79bff; --danger: #ff8a8a;
+  --map-empty: #1d3d2a; --map-stroke: #133222; --ocean: #0f281b; --st-off: #2b4a37;
+}
+@media (prefers-color-scheme: dark) {
+  :root[data-easter="wicked"]:not([data-theme="light"]) {
+    color-scheme: dark;
+    --surface-0: #0c2116; --surface-1: #133222; --border: #2b5c3f; --text-primary: #fdeef5; --text-secondary: #d3aec2;
+    --grid: #1f4a33; --up: #ff6fae; --down: #6fdc8c; --aqua: #f9b8d6; --violet: #c79bff; --danger: #ff8a8a;
+    --map-empty: #1d3d2a; --map-stroke: #133222; --ocean: #0f281b; --st-off: #2b4a37;
+  }
 }
 * { box-sizing: border-box; }
 body { margin: 0; background: var(--surface-0); color: var(--text-primary);
@@ -791,7 +808,8 @@ function renderLive() {
 // =========================================================== MAP
 const RAMP_LIGHT = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
 let RAMP = RAMP_LIGHT, easterOn = false;
-const RAMP_WICKED = ["#3a2030", "#6b2c4c", "#9c3468", "#cc4386", "#ff6fae", "#ff9cc8", "#ffd3e6"];
+const RAMP_WICKED = ["#3a2030", "#6b2c4c", "#9c3468", "#cc4386", "#ff6fae", "#ff9cc8", "#ffd3e6"];   // dark: brighter = more
+const RAMP_WICKED_LIGHT = ["#ffe1ee", "#ffbfdb", "#fb96c4", "#f06aa7", "#d9468c", "#b12f70", "#821e52"];
 // Easter egg: searching for Wicked (the 2024 film or Wicked: For Good) turns the page green and pink, with tulips
 function easterEgg() {
   const on = /\bwicked\b/i.test(st.q);
@@ -830,7 +848,7 @@ function applyTheme() {
   try { t = localStorage.getItem("qbt-stats-theme") || "auto"; } catch {}
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   $("#theme").value = t;
-  RAMP = easterOn ? RAMP_WICKED : isDark() ? RAMP_LIGHT.slice().reverse() : RAMP_LIGHT;   // dark mode: light = more
+  RAMP = easterOn ? (isDark() ? RAMP_WICKED : RAMP_WICKED_LIGHT) : isDark() ? RAMP_LIGHT.slice().reverse() : RAMP_LIGHT;   // dark mode: light = more
 }
 function seqColor(f) {
   f = Math.max(0, Math.min(1, f)); const x = f * (RAMP.length - 1), i = Math.floor(x), t = x - i;
