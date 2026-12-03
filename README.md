@@ -1,8 +1,25 @@
 # qbt-stats
 
+![version 0.1](https://img.shields.io/badge/version-0.1-257de0) ![license MIT](https://img.shields.io/badge/license-MIT-338ced) ![macOS · Linux · Windows · Docker](https://img.shields.io/badge/runs_on-macOS_·_Linux_·_Windows_·_Docker-555)
+
 A small background service that records your [qBittorrent](https://www.qbittorrent.org/) traffic and shows it on a local dashboard. It covers daily, weekly, monthly and yearly statistics, a world map of your peers, ISPs and VPNs, and a hall of fame of your best days.
 
 It is one Python file plus one HTML page. It needs no dependencies beyond Python 3.9+, and your data stays on your computer.
+
+## Quick start
+
+1. In qBittorrent, turn on **Tools → Options → Web UI**.
+2. Install qbt-stats in one of these ways:
+
+   | How | Command | Good for |
+   |---|---|---|
+   | **Claude Code** | `/plugin install qbt-stats --marketplace Mrgabriel88/qbt-stats`, then ask *"Install qbt-stats"* | letting Claude check and set everything up |
+   | **Installer** | `git clone https://github.com/Mrgabriel88/qbt-stats.git && cd qbt-stats && python3 install.py` | macOS, Linux, Windows desktops |
+   | **Docker** | `git clone https://github.com/Mrgabriel88/qbt-stats.git && cd qbt-stats && docker compose up -d --build` | servers and NAS boxes |
+
+3. Open **http://localhost:8899**.
+
+Details for each option follow [below](#install).
 
 ## Features
 
@@ -21,8 +38,10 @@ It is one Python file plus one HTML page. It needs no dependencies beyond Python
 ## Requirements
 
 - qBittorrent with the **Web UI** turned on: *Tools → Options → Web UI*. The default address `http://localhost:8080` works out of the box.
-  - Easiest: tick **"Bypass authentication for clients on localhost"**.
-  - Otherwise, pass `--qbt-user` to the installer and it will ask for the password.
+- A way for qbt-stats to sign in to qBittorrent. Pick one:
+  - **No login** (easiest): tick **"Bypass authentication for clients on localhost"** in the Web UI options.
+  - **API key** (qBittorrent 5.2 or newer): create one under *Options → Web UI → API key*, then run `python3 install.py --api-key`. The installer asks for the key, checks that it works and keeps it in a private settings file. Unlike your password, the key can be replaced at any time, which locks out the old one.
+  - **User name and password**: `python3 install.py --qbt-user NAME`. The installer asks for the password.
 - Python 3.9 or newer:
   - macOS: included with the Xcode command line tools, or from Homebrew or python.org.
   - Linux: usually preinstalled.
@@ -78,12 +97,16 @@ Installer options:
 | Option | |
 |---|---|
 | `--qbt-url URL` | qBittorrent Web UI address (default `http://localhost:8080`) |
-| `--qbt-user NAME` | Web UI login, if it asks for one from this computer; the password is prompted for |
+| `--api-key` | sign in with a qBittorrent API key; you're asked for it, and it isn't shown |
+| `--qbt-user NAME` | sign in with a user name; you're asked for the password |
+| `--no-login` | forget a saved API key or password |
 | `--port N` | dashboard port (default `8899`) |
-| `--no-lan` | only this computer can open the dashboard |
-| `--no-notify` | no weekly summary or low-disk notifications |
+| `--no-lan` / `--lan` | only this computer can open the dashboard / other devices at home may read it (default) |
+| `--no-notify` / `--notify` | turn the weekly summary and low-disk notifications off / on |
 
-To update, run `git pull` and then `python3 install.py` again. Your statistics are kept.
+The installer saves these settings in `settings.json` in the data folder, readable only by you.
+
+To update, run `git pull` and then `python3 install.py` again. Your statistics and settings are kept. Only the options you give again are changed.
 
 To uninstall, run `python3 install.py --uninstall`. Add `--purge` to also delete the statistics.
 
@@ -103,7 +126,10 @@ docker compose up -d --build
 Before starting it, open [`docker-compose.yml`](docker-compose.yml) and check these settings:
 
 - **`QBT_URL`**: `http://host.docker.internal:8080` when qBittorrent runs on the same computer. If qBittorrent is in the same Compose file, use its service name instead, e.g. `http://qbittorrent:8080`.
-- **Login**: qBittorrent sees the container as another computer. Either tick *Bypass authentication for clients in whitelisted IP subnets* and add your Docker network (e.g. `172.16.0.0/12`), or set `QBT_USER` and `QBT_PASS`.
+- **Login**: qBittorrent sees the container as another computer. Do one of these:
+  - Set `QBT_API_KEY` (qBittorrent 5.2+).
+  - Tick *Bypass authentication for clients in whitelisted IP subnets* and add your Docker network (e.g. `172.16.0.0/12`).
+  - Set `QBT_USER` and `QBT_PASS`.
 - **`TZ`**: your time zone, so days and weeks start at your midnight.
 - **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
 - **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
@@ -119,6 +145,15 @@ Notifications and the qBittorrent start time aren't available in Docker.
 ### Without installing
 
 You can also run it directly: `python3 qbt_stats.py`. It is configured with the environment variables listed at the top of [`qbt_stats.py`](qbt_stats.py).
+
+## Port 8899
+
+The dashboard uses port **8899**, which is free on most computers.
+
+- IANA registered 8899 in 2008 for *ospf-lite*, an experimental routing protocol that home computers don't run.
+- On **QNAP NAS** boxes, the Real-Time Remote Replication (RTRR) service also uses 8899.
+
+The installer checks the port first. If another program uses it, choose another one, e.g. `python3 install.py --port 8900`. In Docker, change the left number in `ports:`.
 
 ## Opening it from other devices
 

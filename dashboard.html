@@ -59,6 +59,9 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 20px 90px; }
 header { position: sticky; top: 0; z-index: 5; background: var(--surface-0); padding: 18px 0 12px; margin-bottom: 6px;
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; border-bottom: 1px solid var(--border); }
 h1 { font-size: 20px; margin: 0; font-weight: 650; }
+.ver { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px;
+  padding: 1px 7px; margin-left: -4px; align-self: center; font-variant-numeric: tabular-nums; }
+.ver:empty { display: none; }
 h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
 h2 .sub { font-weight: 400; }
 .status { color: var(--text-secondary); font-size: 12px; width: 100%; }
@@ -242,7 +245,7 @@ body.readonly .act-only { display: none !important; }
 <body>
 <main>
   <header>
-    <h1>qBittorrent stats</h1>
+    <h1>qBittorrent stats</h1><span class="ver" id="ver" title="qbt-stats version"></span>
     <nav class="seg" id="tabs" aria-label="Sections">
       <button data-t="overview">Overview</button><button data-t="live">Live</button><button data-t="map">Map</button>
       <button data-t="peers">Peers</button><button data-t="library">Library</button><button data-t="health">Health</button><button data-t="fame">Hall of Fame</button>
@@ -612,10 +615,12 @@ const RENDER = { overview: () => renderOverview(), live: () => renderLive(), map
 const canAct = () => !data || data.can_act !== false;   // false when opened from another device at home
 function render() {
   const d = data, stale = d.now - d.last_ok > 300;
+  if (d.version) $("#ver").textContent = "v" + d.version.replace(/\.0$/, "");
   document.body.classList.toggle("readonly", !canAct());
   if (!canAct()) selected.clear();
   $("#status").className = "status" + (stale ? " bad" : "");
-  $("#status").textContent = (stale ? "⚠ Can't reach qBittorrent — last update " + ago(d.last_ok) : "Updated " + ago(d.last_ok)) +
+  $("#status").textContent = (stale ? "⚠ " + (d.qbt_error && /qBittorrent (asks|rejected)/.test(d.qbt_error) ? d.qbt_error : "Can't reach qBittorrent") +
+      " — last update " + ago(d.last_ok) : "Updated " + ago(d.last_ok)) +
     (d.period === "custom" ? ` · showing ${dtStr(d.start)} – ${dtStr(d.end)}` : "") + " · recording since " + dateStr(d.since) +
     (canAct() ? "" : " · read-only on this device (pause, limits and removing only work on the computer running qBittorrent)");
   const parts = [];
@@ -751,13 +756,14 @@ const liveHist = [];
 const liveWanted = () => !document.hidden && (st.tab === "live" || (st.tab === "overview" && !!$('#pinned > [data-home="live"]')));
 async function pollLive() {
   try {
-    const r = await fetch("/api/live"); if (!r.ok) throw 0;
+    const r = await fetch("/api/live");
+    if (!r.ok) throw (await r.json().catch(() => ({}))).error || "";
     liveData = { ...(await r.json()), ok: true };
     const last = liveHist[liveHist.length - 1];
     if (last && liveData.now - last.b > 10) liveHist.length = 0;   // a gap (tab was hidden): start a new line
     liveHist.push({ b: liveData.now, up: liveData.up, down: liveData.down });
     while (liveHist.length > 150) liveHist.shift();
-  } catch { liveData = { ...(liveData || { torrents: [] }), ok: false }; }
+  } catch (e) { liveData = { ...(liveData || { torrents: [] }), ok: false, error: typeof e === "string" ? e : "" }; }
   renderLive(); restoreSorts(); updateActionBar();
 }
 function startLive() { clearInterval(liveTimer); if (liveWanted()) { pollLive(); liveTimer = setInterval(() => liveWanted() ? pollLive() : clearInterval(liveTimer), 2000); } }
@@ -765,7 +771,7 @@ const CONN = { connected: "connected", firewalled: "firewalled (others can't con
 function renderLive() {
   const L = liveData;
   if (!L) { $("#lv-status").textContent = "Connecting…"; return; }
-  $("#lv-status").innerHTML = L.ok ? `<span class="live-dot"></span>live · every 2 seconds` : `<span style="color:var(--danger)">⚠ Can't reach qBittorrent</span>`;
+  $("#lv-status").innerHTML = L.ok ? `<span class="live-dot"></span>live · every 2 seconds` : `<span style="color:var(--danger)">⚠ ${esc(/qBittorrent (asks|rejected)/.test(L.error || "") ? L.error : "Can't reach qBittorrent")}</span>`;
   $("#lv-up").textContent = speed(L.up);
   $("#lv-down").textContent = speed(L.down);
   $("#lv-dlim").textContent = L.down_limit ? "limit " + speed(L.down_limit) : "";

@@ -10,12 +10,15 @@ Run it as yourself, not as root / administrator. Only the Python standard librar
 """
 import argparse
 import getpass
+import json
 import os
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -40,6 +43,11 @@ def python():
         if cand and os.path.realpath(cand) == os.path.realpath(sys.executable):
             return cand
     return sys.executable
+
+
+def version():
+    m = re.search(r'^__version__ = "([^"]+)"', (HERE / "qbt_stats.py").read_text(), re.M)
+    return m.group(1) if m else "?"
 
 
 def run(cmd, check=True, **kw):
@@ -177,17 +185,52 @@ def win_uninstall(name, quiet=False):
         print(f"no scheduled task {name} found")
 
 
+def port_ok(port):
+    """Free, or used by qbt-stats itself (then this is an update)."""
+    import socket
+    with socket.socket() as s:
+        s.settimeout(1)
+        if s.connect_ex(("127.0.0.1", port)):
+            return True
+    try:
+        body = urllib.request.urlopen(f"http://localhost:{port}/", timeout=3).read(4000).decode("utf-8", "replace")
+        return "qBittorrent stats" in body or "qbt-stats" in body
+    except Exception:
+        return False
+
+
+def check_qbt(url, key):
+    """Try the API key once, so a typo shows up now rather than as an empty dashboard."""
+    req = urllib.request.Request(url.rstrip("/") + "/api/v2/app/version", headers={"Authorization": f"Bearer {key}"})
+    try:
+        version = urllib.request.urlopen(req, timeout=5).read().decode()
+        print(f"API key works (qBittorrent {version}).")
+    except urllib.error.HTTPError as e:
+        if e.code in (401, 403):
+            sys.exit("qBittorrent rejected this API key. Copy it again from Options → Web UI → API key.")
+        print(f"Warning: qBittorrent answered HTTP {e.code}; installing anyway.")
+    except OSError as e:
+        print(f"Warning: qBittorrent isn't reachable at {url} ({e}); installing anyway.")
+
+
 # ---------------------------------------------------------------- main
 def main():
     ap = argparse.ArgumentParser(description="Install qbt-stats as a background service.")
     ap.add_argument("--uninstall", action="store_true", help="stop and remove the service")
     ap.add_argument("--purge", action="store_true", help="with --uninstall: also delete all statistics")
-    ap.add_argument("--qbt-url", default="http://localhost:8080", help="qBittorrent Web UI address")
+    ap.add_argument("--qbt-url", help="qBittorrent Web UI address (default http://localhost:8080)")
+    ap.add_argument("--api-key", action="store_true",
+                    help="sign in with a qBittorrent 5.2+ API key (you'll be asked for it; it isn't shown)")
     ap.add_argument("--qbt-user", help="Web UI user name, only needed if it asks for a login from this "
                                        "computer (you'll be asked for the password)")
-    ap.add_argument("--port", type=int, default=8899, help="dashboard port (default 8899)")
-    ap.add_argument("--no-lan", action="store_true", help="don't let other devices at home read the dashboard")
-    ap.add_argument("--no-notify", action="store_true", help="no weekly summary or low-disk notifications")
+    ap.add_argument("--no-login", action="store_true", help="forget a saved API key or password")
+    ap.add_argument("--port", type=int, help="dashboard port (default 8899)")
+    ap.add_argument("--no-lan", dest="lan", action="store_false", default=None,
+                    help="don't let other devices at home read the dashboard")
+    ap.add_argument("--lan", dest="lan", action="store_true", help="let them read it again (the default)")
+    ap.add_argument("--no-notify", dest="notify", action="store_false", default=None,
+                    help="no weekly summary or low-disk notifications")
+    ap.add_argument("--notify", dest="notify", action="store_true", help="turn them back on (the default)")
     ap.add_argument("--name", default="qbt-stats", help=argparse.SUPPRESS)   # for side-by-side test installs
     a = ap.parse_args()
 
@@ -206,6 +249,26 @@ def main():
             print(f"Service removed. Your statistics are still in {ddir}")
         return
 
+    # settings from an earlier install are kept unless an option changes them
+    settings_file = ddir / "settings.json"
+    try:
+        cfg = json.loads(settings_file.read_text())
+    except (OSError, ValueError):
+        cfg = {}
+    cfg.setdefault("QBT_URL", "http://localhost:8080")
+    cfg.setdefault("QBT_STATS_PORT", 8899)
+    if a.qbt_url:
+        cfg["QBT_URL"] = a.qbt_url
+    if a.port:
+        cfg["QBT_STATS_PORT"] = a.port
+    if a.lan is not None:
+        cfg["QBT_STATS_LAN"] = "1" if a.lan else "0"
+    if a.notify is not None:
+        cfg["QBT_STATS_NOTIFY"] = "1" if a.notify else "0"
+    port = int(cfg["QBT_STATS_PORT"])
+    if not port_ok(port):
+        sys.exit(f"Port {port} is used by another program. Choose another one, e.g. --port {port + 1}")
+
     missing = [f for f in FILES if not (HERE / f).exists()]
     if missing:
         sys.exit(f"missing next to install.py: {', '.join(missing)}")
@@ -214,16 +277,23 @@ def main():
         shutil.copy2(HERE / f, ddir / f)
     script = ddir / "qbt_stats.py"
 
-    env = {"QBT_URL": a.qbt_url, "QBT_STATS_PORT": str(a.port)}
-    if os.environ.get("QBT_STATS_DIR"):
-        env["QBT_STATS_DIR"] = str(ddir)
-    if a.no_lan:
-        env["QBT_STATS_LAN"] = "0"
-    if a.no_notify:
-        env["QBT_STATS_NOTIFY"] = "0"
-    if a.qbt_user:
-        env["QBT_USER"] = a.qbt_user
-        env["QBT_PASS"] = getpass.getpass(f"qBittorrent Web UI password for {a.qbt_user}: ")
+    logins = ("QBT_API_KEY", "QBT_USER", "QBT_PASS")
+    if a.no_login or a.api_key or a.qbt_user:
+        for k in logins:
+            cfg.pop(k, None)
+    if a.api_key:
+        key = getpass.getpass("qBittorrent API key (Options → Web UI → API key): ").strip()
+        if not key:
+            sys.exit("No API key entered.")
+        check_qbt(cfg["QBT_URL"], key)
+        cfg["QBT_API_KEY"] = key
+    elif a.qbt_user:
+        cfg["QBT_USER"] = a.qbt_user
+        cfg["QBT_PASS"] = getpass.getpass(f"qBittorrent Web UI password for {a.qbt_user}: ")
+    private_write(settings_file, json.dumps(cfg, indent=2) + "\n")
+
+    # the service itself only needs to know where the data folder is, when it isn't the usual one
+    env = {"QBT_STATS_DIR": str(ddir)} if os.environ.get("QBT_STATS_DIR") else {}
 
     if IS_MAC:
         what = mac_install(a.name, script, env)
@@ -232,16 +302,19 @@ def main():
     else:
         what = linux_install(a.name, script, env)
 
-    url = f"http://localhost:{a.port}"
+    url = f"http://localhost:{port}"
     for _ in range(20):
         try:
-            urllib.request.urlopen(url + "/api/live", timeout=2).read()
+            urllib.request.urlopen(url + "/api/version", timeout=2).read()
             break
         except Exception:
             time.sleep(0.5)
     else:
         print("The service was installed but isn't answering yet; check the log below.")
-    print(f"Installed: {what}\nProgram and data: {ddir}\nDashboard: {url}")
+    login = ("API key" if cfg.get("QBT_API_KEY") else f"user {cfg['QBT_USER']}" if cfg.get("QBT_USER")
+             else "none (localhost bypass)")
+    print(f"Installed qbt-stats {version()}: {what}\nProgram and data: {ddir}\n"
+          f"qBittorrent: {cfg['QBT_URL']}, login: {login}\nDashboard: {url}")
 
 
 if __name__ == "__main__":

@@ -3,7 +3,7 @@
 # qBittorrent must let qbt-stats in. Either:
 #  - qBittorrent → Options → Web UI → "Bypass authentication for clients in whitelisted IP subnets",
 #    and add the Docker network (e.g. 172.16.0.0/12), or
-#  - set QBT_USER and QBT_PASS below.
+#  - set QBT_API_KEY (or QBT_USER and QBT_PASS) below.
 services:
   qbt-stats:
     build: .
@@ -11,7 +11,8 @@ services:
     container_name: qbt-stats
     restart: unless-stopped
     ports:
-      - "8899:8899"           # keep both numbers the same, or set QBT_STATS_PUBLIC_PORT to the left one
+      - "8899:8899"           # port taken (e.g. QNAP's RTRR)? change the left number and set
+                              # QBT_STATS_PUBLIC_PORT to it
     volumes:
       - qbt-stats-data:/data  # statistics; survives updates
       # For disk space and the fill-up forecast, mount qBittorrent's download folder read-only
@@ -22,6 +23,9 @@ services:
       # too, thanks to extra_hosts below). qBittorrent in the same Compose file: its service name,
       # e.g. http://qbittorrent:8080
       QBT_URL: http://host.docker.internal:8080
+      # Sign-in, if qBittorrent asks for one: an API key (qBittorrent 5.2+, Options → Web UI → API key) ...
+      # QBT_API_KEY: qbt_...
+      # ... or a user name and password:
       # QBT_USER: admin
       # QBT_PASS: change-me
       # This machine's name, so phones and tablets can open http://<name>.local:8899

@@ -17,8 +17,11 @@ base directory. Call that folder ROOT below. Read `ROOT/README.md` when you need
 2. **qBittorrent's Web UI must be on.** Test it:
    `curl -s http://localhost:8080/api/v2/app/version`
    - A version such as `v5.1.0` means it's on and lets this computer in without a login. Good.
-   - `Forbidden` or a 403 means the Web UI is on but wants a login. Recommend the user ticks
-     *Tools → Options → Web UI → Bypass authentication for clients on localhost* in qBittorrent, then test again.
+   - `Forbidden` or a 403 means the Web UI is on but wants a login. Offer the two options:
+     - Tick *Tools → Options → Web UI → Bypass authentication for clients on localhost* (easiest), then test again.
+     - Or, with qBittorrent 5.2+ (`/api/v2/app/version` shows the version once it lets you in; otherwise ask),
+       an **API key**: the user creates it under *Options → Web UI → API key* and enters it into the installer
+       (see "Logins" below).
    - No answer: the Web UI is off, or uses another port. Ask the user to turn on *Tools → Options → Web UI* in
      qBittorrent and tell you the port if it isn't 8080.
    Ask the user to change qBittorrent's settings themselves; don't edit qBittorrent's config files.
@@ -35,10 +38,12 @@ python3 "ROOT/install.py"
 Options, only when the user wants them: `--qbt-url URL` (other address or port), `--port N` (dashboard port),
 `--no-lan` (no access from other devices at home), `--no-notify` (no weekly summary / low-disk notifications).
 
-**Logins:** if the Web UI must keep its login, the installer needs `--qbt-user NAME` and then asks for the
-password with a hidden prompt, which your shell can't answer. Never ask the user for the password in chat and
-never put it in a command. Give them the command to run in their own terminal instead:
-`python3 "ROOT/install.py" --qbt-user NAME`
+**Logins:** with an API key (`--api-key`) or a user name (`--qbt-user NAME`), the installer asks for the key
+or password with a hidden prompt, which your shell can't answer. Never ask the user for an API key or password
+in chat, and never put one in a command or file yourself. Give them the command to run in their own terminal:
+`python3 "ROOT/install.py" --api-key` (or `--qbt-user NAME`). The installer checks an API key before saving it.
+Settings are kept in `settings.json` in the data folder; updating keeps them, so a plain
+`python3 "ROOT/install.py"` is right for updates. `--no-login` forgets a saved key or password.
 
 When it says `Installed`, check `curl -s -o /dev/null -w "%{http_code}" http://localhost:8899/` gives 200,
 then tell the user to open http://localhost:8899. The first ISP database download takes a minute; charts fill
@@ -68,6 +73,10 @@ user confirms that, since it can't be undone.
   Windows `%LOCALAPPDATA%\qbt-stats\qbt-stats.log`; Docker `docker logs qbt-stats`.
 - **Service state:** macOS `launchctl print gui/$(id -u)/local.qbt-stats`; Linux
   `systemctl --user status qbt-stats`; Windows `schtasks /Query /TN qbt-stats`.
+- **"qBittorrent rejected the API key"** or **"asks for a login"** in the page: the key was renewed or
+  mistyped, or the localhost bypass was turned off. Have the user run the installer with `--api-key` again.
+- **Port 8899 taken** (the installer says so; on QNAP NAS boxes RTRR uses it): install with `--port 8900`.
+- **Version:** shown next to the page title, and at `http://localhost:8899/api/version`.
 - **"Can't reach qBittorrent"** in the page: qBittorrent isn't running, or the Web UI check in step 1 fails.
 - **Phone or tablet can't open it:** use `http://<computer-name>.local:8899` or the computer's IP, not
   `localhost`. Check the install didn't use `--no-lan`, and that the firewall allows incoming connections

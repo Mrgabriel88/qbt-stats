@@ -4,12 +4,14 @@
 Run:  python3 qbt_stats.py          then open http://localhost:8899
 qBittorrent's Web UI must be enabled. Settings via environment variables:
   QBT_URL   (default http://localhost:8080)
-  QBT_USER / QBT_PASS   only needed if the Web UI asks for a login from localhost
+  QBT_API_KEY   qBittorrent 5.2+ API key (Options → Web UI → API key), instead of a user name and password
+  QBT_USER / QBT_PASS   only needed if the Web UI asks for a login and there's no API key
   QBT_STATS_DIR  data folder (default: ~/Library/Application Support/qbt-stats on macOS,
                  ~/.local/share/qbt-stats on Linux, %LOCALAPPDATA%\\qbt-stats on Windows)
   QBT_STATS_PORT (default 8899)   QBT_STATS_INTERVAL seconds (default 30)
   QBT_STATS_LAN=0      only answer this computer (default: devices on the home network may read)
   QBT_STATS_NOTIFY=0   turn off the Monday summary and low-disk notifications
+All of these can also be kept in settings.json in the data folder; environment variables win.
 Mostly for Docker:
   QBT_STATS_PUBLIC_PORT  the port browsers use, if it differs from QBT_STATS_PORT (port mapping)
   QBT_STATS_HOSTNAME     this machine's name, so http://<name>.local works (a container can't see it)
@@ -21,6 +23,9 @@ ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNe
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
+__version__ = "0.1.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
+
 import bisect
 import gzip
 import http.cookiejar
@@ -42,7 +47,6 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-QBT_URL = os.environ.get("QBT_URL", "http://localhost:8080").rstrip("/")
 IS_MAC, IS_WIN = sys.platform == "darwin", os.name == "nt"
 
 
@@ -55,6 +59,23 @@ def default_data_dir():
 
 
 DATA_DIR = Path(os.environ.get("QBT_STATS_DIR", default_data_dir()))
+
+
+def load_settings():
+    """settings.json in the data folder (written by install.py, readable only by you) fills in any setting
+    that isn't set as an environment variable."""
+    try:
+        for k, v in json.loads((DATA_DIR / "settings.json").read_text()).items():
+            if k.startswith("QBT_") and v is not None:
+                os.environ.setdefault(k, str(v))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        print("settings.json ignored:", e, file=sys.stderr)
+
+
+load_settings()
+QBT_URL = os.environ.get("QBT_URL", "http://localhost:8080").rstrip("/")
 DB_PATH = DATA_DIR / "stats.db"
 PORT = int(os.environ.get("QBT_STATS_PORT", "8899"))
 INTERVAL = int(os.environ.get("QBT_STATS_INTERVAL", "30"))
@@ -444,38 +465,53 @@ def tracker_host(url):
 
 # ---------------------------------------------------------------- collector
 class QBT:
+    """qBittorrent Web API client. Signs in with an API key (qBittorrent 5.2+, sent with every request),
+    with a user name and password (a session cookie, renewed when it expires), or not at all when the
+    Web UI lets this computer in without a login."""
+
     def __init__(self):
         self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-        self.logged_in = False
+        self.opener.addheaders = [("User-Agent", f"qbt-stats/{__version__}")]
+        key = os.environ.get("QBT_API_KEY", "").strip()
+        if key:
+            self.opener.addheaders.append(("Authorization", f"Bearer {key}"))
+        self.can_login = bool(os.environ.get("QBT_USER")) and not key
 
     def login(self):
-        user, pw = os.environ.get("QBT_USER"), os.environ.get("QBT_PASS")
-        if not user:
-            return
-        data = urllib.parse.urlencode({"username": user, "password": pw or ""}).encode()
+        data = urllib.parse.urlencode({"username": os.environ["QBT_USER"],
+                                       "password": os.environ.get("QBT_PASS", "")}).encode()
         req = urllib.request.Request(QBT_URL + "/api/v2/auth/login", data=data, headers={"Referer": QBT_URL})
         self.opener.open(req, timeout=15).read()
-        self.logged_in = True
+
+    def _open(self, req, timeout):
+        try:
+            try:
+                return self.opener.open(req, timeout=timeout).read()
+            except urllib.error.HTTPError as e:
+                if e.code in (401, 403) and self.can_login:   # not signed in yet, or the session expired
+                    self.login()
+                    return self.opener.open(req, timeout=timeout).read()
+                raise
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                raise PermissionError(self.login_hint()) from e
+            raise
+
+    def login_hint(self):
+        if os.environ.get("QBT_API_KEY", "").strip():
+            return "qBittorrent rejected the API key; check it, or make a new one under Options → Web UI"
+        if self.can_login:
+            return "qBittorrent rejected the user name or password"
+        return ("qBittorrent asks for a login: tick 'Bypass authentication for clients on localhost' "
+                "under Options → Web UI, or give qbt-stats an API key")
 
     def post(self, path, **data):
-        req = urllib.request.Request(QBT_URL + "/api/v2/" + path, data=urllib.parse.urlencode(data).encode())
-        try:
-            return self.opener.open(req, timeout=60).read()
-        except urllib.error.HTTPError as e:
-            if e.code == 403 and not self.logged_in:
-                self.login()
-                return self.opener.open(req, timeout=60).read()
-            raise
+        return self._open(urllib.request.Request(QBT_URL + "/api/v2/" + path,
+                                                 data=urllib.parse.urlencode(data).encode()), 60)
 
     def get(self, path, **params):
         url = QBT_URL + "/api/v2/" + path + ("?" + urllib.parse.urlencode(params) if params else "")
-        try:
-            return json.load(self.opener.open(url, timeout=30))
-        except urllib.error.HTTPError as e:
-            if e.code == 403 and not self.logged_in:
-                self.login()
-                return json.load(self.opener.open(url, timeout=30))
-            raise
+        return json.loads(self._open(url, 30))
 
 
 def _country_names():
@@ -925,7 +961,9 @@ class Collector:
             self.ipinfo.refresh()
             try:
                 self.tick()
+                STATE["qbt_error"] = None
             except Exception as e:  # qBittorrent closed, network hiccup, ...
+                STATE["qbt_error"] = str(e)
                 log("collect failed:", e)
             try:
                 self.weekly_summary()
@@ -1055,7 +1093,7 @@ def stats(q):
     now = r.now
     fsql, fargs = torrent_filter(q)
     out = {"period": r.period, "start": r.start, "end": r.end, "hourly": r.hourly, "since": since,
-           "last_ok": int(meta.get("last_ok", 0)), "now": now, "qbt_started": qbt_started(),
+           "last_ok": int(meta.get("last_ok", 0)), "qbt_error": STATE["qbt_error"], "now": now, "qbt_started": qbt_started(),
            "detail_since": int(meta.get("detail_since", now)), "filtered": bool(fsql)}
     H = [r.h0, r.end]
 
@@ -1565,7 +1603,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, "application/json", (HERE / "world.json").read_bytes(), cache=True)
             routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
-                      "/api/live": lambda: live(SERVER_QBT), "/api/fame": lambda: hall_of_fame(q)}
+                      "/api/live": lambda: live(SERVER_QBT), "/api/fame": lambda: hall_of_fame(q),
+                      "/api/version": lambda: {"version": __version__}}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
             res = routes[u.path]()
@@ -1573,7 +1612,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, "text/plain", b"not found")
             if u.path == "/api/stats":
                 res["can_act"] = self.is_local()   # other devices get a read-only page
+                res["version"] = __version__
             self.send(200, "application/json", json.dumps(res).encode())
+        except PermissionError as e:
+            self.send(502, "application/json", json.dumps({"error": str(e)}).encode())
         except (urllib.error.URLError, ConnectionError, OSError) as e:
             self.send(502, "application/json", json.dumps({"error": f"qBittorrent not reachable: {e}"}).encode())
 
@@ -1600,6 +1642,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send(400, "application/json", json.dumps({"error": str(e)}).encode())
         except urllib.error.HTTPError as e:
             self.send(502, "application/json", json.dumps({"error": f"qBittorrent refused: HTTP {e.code}"}).encode())
+        except PermissionError as e:
+            self.send(502, "application/json", json.dumps({"error": str(e)}).encode())
         except (urllib.error.URLError, ConnectionError, OSError) as e:
             self.send(502, "application/json", json.dumps({"error": f"qBittorrent not reachable: {e}"}).encode())
 
@@ -1621,9 +1665,13 @@ def main():
     threading.Thread(target=c.run, daemon=True).start()
     threading.Thread(target=sampler.run, daemon=True).start()
     # home network can read; only this computer can act
-    srv = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), Handler)
+    try:
+        srv = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), Handler)
+    except OSError as e:
+        sys.exit(f"qbt-stats can't use port {PORT}: {e.strerror}. Another program uses it; "
+                 f"pick another port with QBT_STATS_PORT (installer: --port).")
     lan = f"  (also http://{HOST_NAME}.local:{PORT} at home, read-only)" if LAN else ""
-    print(f"qBittorrent stats: http://localhost:{PORT}{lan}  data: {DATA_DIR}", flush=True)
+    print(f"qbt-stats {__version__}: http://localhost:{PORT}{lan}  data: {DATA_DIR}", flush=True)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
