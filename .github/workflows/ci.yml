@@ -18,14 +18,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-latest, python: "3.9" }
           - { os: ubuntu-latest, python: "3.13" }
           - { os: macos-latest, python: "3.13" }
           - { os: windows-latest, python: "3.13" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: ${{ matrix.python }}
       - name: Smoke test
@@ -39,12 +38,21 @@ jobs:
           python install.py --settings-only --port 8900 --no-notify
           python -c "import json,os; c=json.load(open(os.path.join(os.environ['QBT_STATS_DIR'],'settings.json'))); assert c['QBT_STATS_PORT']==8900, c; print(c)"
 
+  oldest-python:
+    # the oldest supported Python; setup-python no longer offers 3.9 on current runners
+    runs-on: ubuntu-latest
+    container: python:3.9-slim
+    steps:
+      - uses: actions/checkout@v5
+      - name: Smoke test
+        run: python tests/smoke.py
+
   windows-install:
     # installs the real Task Scheduler service on a Windows runner, checks it answers, removes it
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
       - name: Install, check, uninstall
@@ -61,7 +69,7 @@ jobs:
   docker:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - name: Build and run the image
         run: |
           docker build -t qbt-stats:ci .
