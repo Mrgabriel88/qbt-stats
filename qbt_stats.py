@@ -14,6 +14,9 @@ qBittorrent's Web UI must be enabled. Settings via environment variables:
   QBT_STATS_ALERTS=0   no notifications when qBittorrent is unreachable or firewalled for a while
   QBT_STATS_REMOTE_SETTINGS=1  devices on the home network may also change the settings and blocking
                        (default: only this computer)
+  QBT_STATS_UPDATE_CHECK=0     don't look for a new qbt-stats version once a day (the settings' button still can)
+  QBT_STATS_CAP_GB=2000        a monthly data cap in GB (1 GB = 10^9 bytes, as providers count): a card and alerts
+  QBT_STATS_CAP_COUNT=both     what the cap counts: up, down or both     QBT_STATS_CAP_DAY=1  the day its month starts
 All of these can also be kept in settings.json in the data folder; environment variables win.
 Mostly for Docker:
   QBT_STATS_PUBLIC_PORT  the port browsers use, if it differs from QBT_STATS_PORT (port mapping)
@@ -26,7 +29,7 @@ ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNe
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
-__version__ = "0.3.1"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+__version__ = "0.4.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
 STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
 
 import bisect
@@ -93,6 +96,19 @@ PEERS_EVERY = float(os.environ.get("QBT_STATS_PEERS_EVERY", "10"))    # only cha
 NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
 ALERTS = os.environ.get("QBT_STATS_ALERTS", "1") != "0"     # notify when qBittorrent is unreachable or firewalled
 LAN = os.environ.get("QBT_STATS_LAN", "1") != "0"
+UPDATE_CHECK = os.environ.get("QBT_STATS_UPDATE_CHECK", "1") != "0"   # once a day: is there a newer release?
+
+
+def _env_num(k, default, cast=float):
+    try:
+        return cast(os.environ.get(k) or default)
+    except ValueError:
+        return cast(default)
+
+
+CAP_GB = max(0.0, _env_num("QBT_STATS_CAP_GB", 0))                    # monthly data cap; 0 = none
+CAP_COUNT = os.environ.get("QBT_STATS_CAP_COUNT", "both") if os.environ.get("QBT_STATS_CAP_COUNT") in ("up", "down", "both") else "both"
+CAP_DAY = min(28, max(1, _env_num("QBT_STATS_CAP_DAY", 1, int)))      # the day of the month it starts again
 REMOTE_SETTINGS = LAN and os.environ.get("QBT_STATS_REMOTE_SETTINGS", "0") == "1"
 PUBLIC_PORT = int(os.environ.get("QBT_STATS_PUBLIC_PORT") or PORT)
 ACT_FROM = [ipaddress.ip_network(n.strip(), strict=False)
@@ -154,7 +170,7 @@ CREATE TABLE IF NOT EXISTS peers_hour(hour INTEGER PRIMARY KEY, samples INTEGER 
 TD_DIMS = ("country", "client", "isp")
 CD_DIMS = ("isp", "kind", "client", "source")
 TORRENT_COLS = {"category": "TEXT", "tags": "TEXT", "last_activity": "INTEGER", "num_complete": "INTEGER",
-                "num_incomplete": "INTEGER", "total_wasted": "INTEGER", "tracker": "TEXT"}
+                "num_incomplete": "INTEGER", "total_wasted": "INTEGER", "tracker": "TEXT", "private": "INTEGER"}
 
 
 def db():
@@ -556,6 +572,8 @@ class Sampler:
         self.speed, self.peers = {}, {}   # hour -> running totals
         self.minutes = {}                 # minute -> running totals (not yet written to the database)
         self.recent = []                  # (time, up, down) not yet written to the database
+        self.last = None                  # the newest (time, up, down, upload limit), for /metrics
+        self.connected = 0                # connected peers at the last check
         self.rid, self.tor = 0, {}        # sync/maindata state: hash -> [connected seeds, connected leechers]
         self.next_peers = 0
 
@@ -587,6 +605,7 @@ class Sampler:
             m[3] = max(m[3], up)
             m[4] = max(m[4], dl)
             self.recent.append((now, up, dl))
+            self.last = (now, up, dl, lim)
             del self.recent[:-int(RAW_KEEP / SPEED_EVERY)]   # the database is out of reach: don't grow forever
 
     def pending_minutes(self):
@@ -605,6 +624,7 @@ class Sampler:
         for h in d.get("torrents_removed") or []:
             self.tor.pop(h, None)
         n = sum(max(0, a) + max(0, b) for a, b in self.tor.values())
+        self.connected = n
         with self.lock:
             a = self.peers.setdefault(now - now % 3600, {"secs": 0, "sum": 0, "peers_max": -1})
             a["secs"] += PEERS_EVERY
@@ -984,11 +1004,12 @@ class Collector:
             con.executemany(
                 "INSERT OR REPLACE INTO torrents(hash, name, size, added_on, uploaded, downloaded, seeding_time, "
                 "ratio, state, last_seen, category, tags, last_activity, num_complete, num_incomplete, "
-                "total_wasted, tracker) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "total_wasted, tracker, private) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [(t["hash"], t["name"], t["size"], t["added_on"], t["uploaded"], t["downloaded"],
                   t["seeding_time"], t["ratio"], t["state"], now, t.get("category", ""), t.get("tags", ""),
                   t.get("last_activity", 0), t.get("num_complete", -1), t.get("num_incomplete", -1),
-                  t.get("total_wasted", 0), tracker_host(t.get("tracker")) if t.get("tracker") else "")
+                  t.get("total_wasted", 0), tracker_host(t.get("tracker")) if t.get("tracker") else "",
+                  int(bool(t.get("private"))))
                  for t in torrents])
             con.execute("DELETE FROM torrents WHERE last_seen < ?", (now - 3600,))  # removed from qBittorrent
             meta_set(con, "last_ok", now)
@@ -1049,6 +1070,15 @@ class Collector:
                 self.weekly_summary()
             except Exception as e:
                 log("weekly summary failed:", e)
+            if UPDATE_CHECK:
+                check_release(86400)
+            try:
+                con = db()
+                cap_watch(con)
+                goals_watch(con)
+                con.close()
+            except Exception as e:
+                log("data cap check failed:", e)
             time.sleep(INTERVAL)
 
 
@@ -1184,6 +1214,25 @@ def chart_series(q):
     return out
 
 
+def dim_search(q):
+    """Providers (or countries) of the period matching a search, each with its rank by upload or download:
+    for the lists' search boxes, which reach beyond the top 15 the page loads."""
+    dim, f, text = q.get("dim"), q.get("f"), (q.get("q") or "").strip().lower()
+    if dim not in ("isp", "country") or f not in ("up", "down"):
+        raise ValueError("dim must be isp or country, f up or down")
+    con = db()
+    r = Range(q, int(meta_get(con, "since", time.time())))
+    rows = [dict(x) for x in con.execute(
+        "SELECT h.key, COALESCE(l.name, h.key) name, l.extra, SUM(h.up) up, SUM(h.down) down, SUM(h.conns) conns "
+        "FROM dim_hour h LEFT JOIN labels l ON l.dim = h.dim AND l.key = h.key WHERE h.dim = ? AND h.hour >= ? "
+        f"AND h.hour <= ? GROUP BY h.key HAVING SUM(h.{f}) > 0 ORDER BY SUM(h.{f}) DESC", (dim, r.h0, r.end))]
+    con.close()
+    num = text.removeprefix("as")
+    out = [{**x, "rank": i + 1} for i, x in enumerate(rows)
+           if text and (text in (x["name"] or "").lower() or x["key"].lower() == text or (num.isdigit() and x["key"] == num))]
+    return {"results": out[:50], "more": max(0, len(out) - 50), "of": len(rows)}
+
+
 def stats(q):
     con = db()
     meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
@@ -1191,7 +1240,7 @@ def stats(q):
     r = Range(q, since)
     now = r.now
     fsql, fargs = torrent_filter(q)
-    out = {"period": r.period, "start": r.start, "end": r.end, "hourly": r.hourly, "since": since,
+    out = {"period": r.period, "start": r.start, "end": r.end, "hourly": r.hourly, "since": since, "cap": cap_status(con),
            "last_ok": int(meta.get("last_ok", 0)), "qbt_error": STATE["qbt_error"], "now": now, "qbt_started": qbt_started(),
            "detail_since": int(meta.get("detail_since", now)), "filtered": bool(fsql)}
     H = [r.h0, r.end]
@@ -1234,7 +1283,8 @@ def stats(q):
             "seed": seed.get(t["hash"], 0), "up_all": t["uploaded"], "down_all": t["downloaded"],
             "seed_all": t["seeding_time"], "ratio": t["ratio"], "wasted_all": t["total_wasted"] or 0,
             "last_activity": t["last_activity"] or 0, "added_on": t["added_on"], "seeds": t["num_complete"],
-            "leeches": t["num_incomplete"], "state": t["state"], "tracker": t["tracker"] or ""})
+            "leeches": t["num_incomplete"], "state": t["state"], "tracker": t["tracker"] or "",
+            "private": bool(t["private"])})
 
     # -- peer properties --------------------------------------------------------------------------
     def dim(name, order, limit):
@@ -1344,6 +1394,8 @@ def stats(q):
     out["categories"] = sorted({t["cat"] for t in out["torrents"] if t["cat"]})
     out["tags"] = sorted({x.strip() for t in out["torrents"] for x in t["tags"].split(",") if x.strip()})
     out["tracker_hosts"] = sorted({t["tracker"] for t in out["torrents"] if t["tracker"]})
+    lib = read_library()
+    out["goals"], out["followed"] = lib["goals"], lib["trackers"]
     con.close()
     return out
 
@@ -1387,10 +1439,24 @@ def torrent_detail(q, qbt):
         peers = qbt.get("sync/torrentPeers", hash=h).get("peers", {})
         out["peers"] = [{"ip": p.get("ip"), "cc": (p.get("country_code") or "").lower(), "country": p.get("country"),
                          "client": peer_client(p.get("client"), p.get("peer_id_client"))[0], "up_speed": p.get("up_speed", 0), "dl_speed": p.get("dl_speed", 0),
-                         "progress": p.get("progress", 0), "source": SOURCE_NAMES[peer_source(p.get("flags"))]}
+                         "progress": p.get("progress", 0), "source": SOURCE_NAMES[peer_source(p.get("flags"))],
+                         **peer_kind(p.get("ip"))}
                         for p in peers.values()]
     except Exception as e:
         out["live_error"] = str(e)
+    return out
+
+
+def dim_ranks(con, dim, key, h0, end):
+    """Where a country or provider stands among all of them in the period: {"up": [rank, of], "down": [...]}.
+    The rank is None when it got nothing that way."""
+    rows = con.execute("SELECT key, SUM(up), SUM(down) FROM dim_hour WHERE dim = ? AND hour >= ? AND hour <= ? "
+                       "GROUP BY key", (dim, h0, end)).fetchall()
+    out = {}
+    for i, f in ((1, "up"), (2, "down")):
+        vals = {r[0]: r[i] or 0 for r in rows if (r[i] or 0) > 0}
+        mine = vals.get(key)
+        out[f] = [1 + sum(1 for v in vals.values() if v > mine) if mine else None, len(vals)]
     return out
 
 
@@ -1407,6 +1473,7 @@ def country_detail(q):
     out["totals"] = {k: x[k] or 0 for k in ("up", "down", "conns")}
     out["all"] = dict(con.execute("SELECT SUM(up) up, SUM(down) down FROM dim_hour WHERE dim = 'country' "
                                   "AND hour >= ? AND hour <= ?", (r.h0, r.end)).fetchone())
+    out["ranks"] = dim_ranks(con, "country", cc, r.h0, r.end)
     out["blocked"] = con.execute("SELECT SUM(n) FROM blocked_hour WHERE cc = ? AND hour >= ? AND hour <= ?",
                                  (cc, r.h0, r.end)).fetchone()[0] or 0
     out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "dim_hour", " AND dim = 'country' AND key = ?", [cc])
@@ -1534,6 +1601,7 @@ def isp_detail(q):
     out["totals"] = {k: x[k] or 0 for k in ("up", "down", "conns")}
     out["all"] = dict(con.execute("SELECT SUM(up) up, SUM(down) down FROM dim_hour WHERE dim = 'isp' "
                                   "AND hour >= ? AND hour <= ?", (r.h0, r.end)).fetchone())
+    out["ranks"] = dim_ranks(con, "isp", asn, r.h0, r.end)
     out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "dim_hour", " AND dim = 'isp' AND key = ?", [asn])
     out["countries"] = _labelled(con, con.execute(
         "SELECT cc key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE dim = 'isp' AND key = ? "
@@ -1577,7 +1645,8 @@ def current_settings():
     g = os.environ.get
     return {"qbt_url": QBT_URL, "login": "key" if g("QBT_API_KEY") else "user" if g("QBT_USER") else "none",
             "user": g("QBT_USER", ""), "port": PORT, "lan": LAN, "notify": NOTIFY, "alerts": ALERTS,
-            "remote_settings": REMOTE_SETTINGS,
+            "remote_settings": REMOTE_SETTINGS, "update_check": UPDATE_CHECK,
+            "cap_gb": CAP_GB, "cap_count": CAP_COUNT, "cap_day": CAP_DAY,
             "fixed": sorted(ENV_FIXED), "data_dir": str(DATA_DIR), "in_docker": Path("/.dockerenv").exists(),
             "version": __version__}
 
@@ -1658,8 +1727,17 @@ def save_settings(body, local=True):
                 raise ValueError(f"Port {port} is used by another program.")
     new["QBT_STATS_PORT"] = port
     for k, f in (("QBT_STATS_LAN", "lan"), ("QBT_STATS_NOTIFY", "notify"), ("QBT_STATS_ALERTS", "alerts"),
-                 ("QBT_STATS_REMOTE_SETTINGS", "remote_settings")):
+                 ("QBT_STATS_REMOTE_SETTINGS", "remote_settings"), ("QBT_STATS_UPDATE_CHECK", "update_check")):
         new[k] = "1" if body.get(f) else "0"
+    if body.get("cap_gb") is not None:
+        try:
+            cap = float(body.get("cap_gb") or 0)
+            day = int(body.get("cap_day") or 1)
+        except (TypeError, ValueError):
+            raise ValueError("The data cap should be a number of GB.") from None
+        if cap < 0 or not 1 <= day <= 28 or body.get("cap_count") not in ("up", "down", "both"):
+            raise ValueError("Check the data cap: a number of GB, what it counts, and a day from 1 to 28.")
+        new.update(QBT_STATS_CAP_GB=f"{cap:g}", QBT_STATS_CAP_COUNT=body["cap_count"], QBT_STATS_CAP_DAY=str(day))
     if not local:
         new["QBT_STATS_LAN"] = "1" if LAN else "0"
         new["QBT_STATS_REMOTE_SETTINGS"] = "1" if REMOTE_SETTINGS else "0"
@@ -1681,6 +1759,193 @@ def save_settings(body, local=True):
     threading.Timer(0.5, lambda: (RESTART.set(), SERVER.shutdown())).start()
     log("settings changed on the settings page; restarting")
     return {"saved": True, "port": new_port if PUBLIC_PORT == PORT else PUBLIC_PORT}
+
+
+# ---------------------------------------------------------------- new versions
+# One request to GitHub's API for the newest release: when the settings' button asks, and once a day unless
+# QBT_STATS_UPDATE_CHECK=0. Nothing else is sent; the answer is kept in memory.
+RELEASES_API = "https://api.github.com/repos/Mrgabriel88/qbt-stats/releases/latest"
+RELEASE = {"at": 0, "info": None, "error": None}
+
+
+def version_tuple(v):
+    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
+
+
+def install_kind():
+    """How this copy was installed, for the update instructions."""
+    if Path("/.dockerenv").exists():
+        return "docker"
+    if "/Cellar/" in str(HERE.resolve()) or "/homebrew/" in str(HERE.resolve()).lower():
+        return "homebrew"
+    if (HERE / ".git").exists():
+        return "git"
+    return "installer"
+
+
+def check_release(max_age):
+    """The newest release, fetched again when the last answer is older than `max_age` seconds."""
+    if time.time() - RELEASE["at"] > max_age:
+        RELEASE["at"] = time.time()
+        try:
+            req = urllib.request.Request(RELEASES_API, headers={"User-Agent": f"qbt-stats/{__version__}",
+                                                                "Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=10) as r:
+                j = json.loads(r.read())
+            RELEASE["info"] = {"version": j["tag_name"].lstrip("v"), "url": j.get("html_url"),
+                               "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:4000]}
+            RELEASE["error"] = None
+        except Exception as e:
+            RELEASE["error"] = "GitHub couldn't be reached" if isinstance(e, (OSError, urllib.error.URLError)) else str(e)
+    info = RELEASE["info"]
+    return {"current": __version__, "kind": install_kind(), "checked": int(RELEASE["at"]) or None,
+            "error": RELEASE["error"], "latest": info,
+            "newer": bool(info and version_tuple(info["version"]) > version_tuple(__version__))}
+
+
+# ---------------------------------------------------------------- data cap
+def cap_status(con):
+    """The month of the data cap so far: what it counts, used, the forecast for the whole month. None without a cap."""
+    if CAP_GB <= 0:
+        return None
+    now = time.time()
+    lt = time.localtime(now)
+    y, m = lt.tm_year, lt.tm_mon - (1 if lt.tm_mday < CAP_DAY else 0)
+    start = int(time.mktime((y, m, CAP_DAY, 0, 0, 0, 0, 0, -1)))
+    end = int(time.mktime((y, m + 1, CAP_DAY, 0, 0, 0, 0, 0, -1)))
+    up, down = con.execute("SELECT SUM(up), SUM(down) FROM torrent_hour WHERE hour >= ?", (start,)).fetchone()
+    used = {"up": up or 0, "down": down or 0, "both": (up or 0) + (down or 0)}[CAP_COUNT]
+    elapsed = now - start
+    return {"limit": CAP_GB * 1e9, "count": CAP_COUNT, "day": CAP_DAY, "start": start, "end": end, "used": used,
+            "forecast": used / elapsed * (end - start) if elapsed >= 86400 else None}
+
+
+def cap_watch(con):
+    """Notify once a month at 80% and at 100% of the data cap."""
+    c = cap_status(con)
+    if not c or not ALERTS:
+        return
+    level = 100 if c["used"] >= c["limit"] else 80 if c["used"] >= 0.8 * c["limit"] else 0
+    seen = meta_get(con, "cap_alert", "0:0").split(":")
+    done = int(seen[1]) if seen[0] == str(c["start"]) else 0
+    if level > done:
+        meta_set(con, "cap_alert", f"{c['start']}:{level}")
+        con.commit()
+        what = {"up": "upload", "down": "download", "both": "traffic"}[c["count"]]
+        notify(f"Data cap: {level}% used" if level < 100 else "Data cap reached",
+               f"{c['used'] / 1e9:,.0f} GB of {CAP_GB:,.0f} GB {what} this month." +
+               (" Consider an upload limit until it starts again." if level < 100 else
+                " Set an upload limit or pause torrents to stay within it."))
+
+
+# ---------------------------------------------------------------- /metrics (Prometheus, Grafana, Home Assistant)
+def metrics():
+    """Current values in Prometheus' text format. Counters are totals since recording began."""
+    con = db()
+    up, down = con.execute("SELECT SUM(up), SUM(down) FROM torrent_hour").fetchone()
+    torrents = con.execute("SELECT COUNT(*) FROM torrents").fetchone()[0]
+    disk = con.execute("SELECT free, total FROM disk_hour ORDER BY hour DESC LIMIT 1").fetchone()
+    cap = cap_status(con)
+    con.close()
+    last = SAMPLER.last if SAMPLER else None
+    fresh = bool(last and time.time() - last[0] < 30)
+    rows = [
+        ("qbt_stats_up", "gauge", "1 if qBittorrent answered in the last 30 seconds", int(fresh)),
+        ("qbt_stats_upload_speed_bytes", "gauge", "Upload speed now, bytes per second", last[1] if fresh else 0),
+        ("qbt_stats_download_speed_bytes", "gauge", "Download speed now, bytes per second", last[2] if fresh else 0),
+        ("qbt_stats_upload_limit_bytes", "gauge", "Global upload limit, bytes per second (0 = none)", last[3] if fresh else 0),
+        ("qbt_stats_peers_connected", "gauge", "Connected peers", SAMPLER.connected if SAMPLER and fresh else 0),
+        ("qbt_stats_uploaded_bytes_total", "counter", "Uploaded since recording began", up or 0),
+        ("qbt_stats_downloaded_bytes_total", "counter", "Downloaded since recording began", down or 0),
+        ("qbt_stats_torrents", "gauge", "Torrents in qBittorrent", torrents),
+    ]
+    if disk and disk[0] is not None:
+        rows += [("qbt_stats_disk_free_bytes", "gauge", "Free space on the download disk", disk[0]),
+                 ("qbt_stats_disk_size_bytes", "gauge", "Size of the download disk", disk[1] or 0)]
+    if cap:
+        rows += [("qbt_stats_data_cap_bytes", "gauge", "Monthly data cap", cap["limit"]),
+                 ("qbt_stats_data_cap_used_bytes", "gauge", "Used of the data cap this month", cap["used"])]
+    out = []
+    for name, kind, text, value in rows:
+        out += [f"# HELP {name} {text}", f"# TYPE {name} {kind}", f"{name} {float(value):.0f}"]
+    out += ['# HELP qbt_stats_info qbt-stats version', '# TYPE qbt_stats_info gauge', f'qbt_stats_info{{version="{__version__}"}} 1']
+    return "\n".join(out) + "\n"
+
+
+# ---------------------------------------------------------------- ratio goals and followed trackers
+# library.json: {"goals": {"default": 2.0, "cats": {"Linux": 5}}, "trackers": ["seedpool.org", ...] or null,
+# "reached": [hashes already announced]}. trackers null = the trackers of private torrents.
+LIBRARY_FILE = DATA_DIR / "library.json"
+
+
+def read_library():
+    try:
+        lib = json.loads(LIBRARY_FILE.read_text())
+    except (OSError, ValueError):
+        lib = {}
+    g = lib.get("goals") or {}
+    lib["goals"] = {"default": float(g.get("default") or 0), "cats": {k: float(v) for k, v in (g.get("cats") or {}).items() if v}}
+    lib.setdefault("trackers", None)
+    lib.setdefault("reached", [])
+    return lib
+
+
+def write_library(lib):
+    tmp = LIBRARY_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(lib, indent=2))
+    os.replace(tmp, LIBRARY_FILE)
+
+
+def goal_of(lib, cat):
+    return lib["goals"]["cats"].get(cat or "", lib["goals"]["default"])
+
+
+def library_change(body):
+    """{"goals": {"default": 2, "cats": {...}}} and/or {"trackers": [...] or null}."""
+    lib = read_library()
+    if "goals" in body:
+        g = body["goals"] or {}
+        try:
+            goals = {"default": float(g.get("default") or 0),
+                     "cats": {str(k)[:200]: float(v) for k, v in (g.get("cats") or {}).items() if v not in (None, "", 0)}}
+        except (TypeError, ValueError):
+            raise ValueError("A ratio goal should be a number, like 2 or 1.5.") from None
+        if goals["default"] < 0 or any(v < 0 or v > 1000 for v in [goals["default"], *goals["cats"].values()]):
+            raise ValueError("A ratio goal should be between 0 (none) and 1000.")
+        lib["goals"] = goals
+        con = db()   # torrents already past their new goal aren't announced again
+        lib["reached"] = [h for h, cat, ratio in con.execute("SELECT hash, category, ratio FROM torrents")
+                          if goal_of(lib, cat) and (ratio or 0) >= goal_of(lib, cat)]
+        con.close()
+    if "trackers" in body:
+        t = body["trackers"]
+        if t is not None and (not isinstance(t, list) or not all(isinstance(x, str) for x in t)):
+            raise ValueError("trackers should be a list of tracker names, or null")
+        lib["trackers"] = None if t is None else sorted({x.strip()[:200] for x in t if x.strip()})
+    write_library(lib)
+    return {"goals": lib["goals"], "trackers": lib["trackers"]}
+
+
+def goals_watch(con):
+    """Announce torrents that reached their ratio goal, once each."""
+    lib = read_library()
+    if not (lib["goals"]["default"] or lib["goals"]["cats"]):
+        return
+    seen = set(lib["reached"])
+    new = [(h, name) for h, name, cat, ratio in con.execute("SELECT hash, name, category, ratio FROM torrents")
+           if h not in seen and goal_of(lib, cat) and (ratio or 0) >= goal_of(lib, cat)]
+    if not new:
+        return
+    lib["reached"] = sorted(seen | {h for h, _ in new})
+    write_library(lib)
+    names = ", ".join(n for _, n in new[:3]) + (f" and {len(new) - 3} more" if len(new) > 3 else "")
+    notify("Ratio goal reached", f"{names} reached {'its' if len(new) == 1 else 'their'} ratio goal.")
+
+
+def update_badge():
+    """The newer version for the page's header, from the daily check (never fetches)."""
+    info = RELEASE["info"]
+    return info["version"] if UPDATE_CHECK and info and version_tuple(info["version"]) > version_tuple(__version__) else None
 
 
 def restart_process():
@@ -2408,6 +2673,30 @@ class Handler(BaseHTTPRequestHandler):
             name = "favicon-64.png" if u.path == "/favicon.ico" else u.path.removeprefix("/static/")
             if name in STATIC and (u.path.startswith("/static/") or u.path == "/favicon.ico"):
                 return self.send(200, STATIC[name], (HERE / "static" / name).read_bytes(), cache=True)
+            if u.path == "/metrics":
+                return self.send(200, "text/plain; version=0.0.4; charset=utf-8", metrics().encode())
+            if u.path == "/api/backup":   # a consistent copy of the statistics, also while they're written to
+                if not self.can_configure():
+                    return self.send(403, "text/plain", b"only on the computer qbt-stats runs on")
+                tmp = DATA_DIR / f"backup-{os.getpid()}-{threading.get_ident()}.tmp"
+                try:
+                    src, dst = sqlite3.connect(DB_PATH, timeout=30), sqlite3.connect(tmp)
+                    with dst:
+                        src.backup(dst)
+                    src.close()
+                    dst.close()
+                    body = tmp.read_bytes()
+                finally:
+                    tmp.unlink(missing_ok=True)
+                name = time.strftime("qbt-stats-backup-%Y-%m-%d.db")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/vnd.sqlite3")
+                self.send_header("Content-Disposition", f'attachment; filename="{name}"')
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if u.path in ("/api/settings", "/api/blocks", "/api/blocks/search"):
                 if not self.can_configure():
                     return self.send(403, "application/json", b'{"error": "only on the computer qbt-stats runs on"}')
@@ -2416,7 +2705,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, "application/json", json.dumps(res).encode())
             routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
-                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/fame": lambda: hall_of_fame(q),
+                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/dimsearch": lambda: dim_search(q), "/api/update": lambda: check_release(60 if q.get("force") else 3600), "/api/fame": lambda: hall_of_fame(q),
                       "/api/version": lambda: {"version": __version__}}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
@@ -2426,6 +2715,7 @@ class Handler(BaseHTTPRequestHandler):
             if u.path == "/api/stats":
                 res["can_act"] = self.is_local()   # other devices get a read-only page
                 res["can_configure"] = self.can_configure()
+                res["update"] = update_badge()
                 res["version"] = __version__
             self.send(200, "application/json", json.dumps(res).encode())
         except PermissionError as e:
@@ -2441,7 +2731,7 @@ class Handler(BaseHTTPRequestHandler):
         # other websites can't send without the browser asking this server first (which it never allows).
         origin = self.headers.get("Origin")
         local = self.is_local()
-        allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks") else local
+        allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library") else local
         if (not allowed or self.headers.get("X-QBT-Stats") != "1"
                 or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
@@ -2460,6 +2750,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = save_settings(body, local)
             elif self.path == "/api/blocks":
                 res = block_change(body, SERVER_QBT)
+            elif self.path == "/api/library":
+                res = library_change(body)
             else:
                 return self.send(404, "text/plain", b"not found")
             self.send(200, "application/json", json.dumps(res).encode())
@@ -2485,6 +2777,18 @@ class Handler(BaseHTTPRequestHandler):
 
 
 SERVER = None
+IPINFO = None   # the collector's ISP/VPN lookup, shared with the torrent details
+
+
+def peer_kind(ip):
+    """A connected peer's provider and connection type (vpn / dc / home / ?), for the torrent details."""
+    if not IPINFO or not ip:
+        return {"kind": "?", "isp": ""}
+    try:
+        _, name, kind, _ = IPINFO.lookup(ip)
+        return {"kind": kind, "isp": name}
+    except Exception:
+        return {"kind": "?", "isp": ""}
 
 
 def save_pending():
@@ -2503,9 +2807,10 @@ def stop(*_):
 
 
 def main():
-    global SAMPLER, SERVER
+    global SAMPLER, SERVER, IPINFO
     sampler = SAMPLER = Sampler()
     c = Collector(sampler)
+    IPINFO = c.ipinfo
     threading.Thread(target=c.run, daemon=True).start()
     threading.Thread(target=sampler.run, daemon=True).start()
     # home network can read; only this computer can act

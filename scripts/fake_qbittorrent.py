@@ -17,6 +17,13 @@ START = time.time()
 PREFS = {"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
          "ip_filter_path": "", "banned_IPs": ""}
 rnd = random.Random()
+# made-up peers: a mix of home providers, VPN exits and servers, so the torrent drawer has a crowd
+DEMO_PEERS = [("83.77.12.40", "ch", "Switzerland"), ("178.197.230.9", "ch", "Switzerland"),
+              ("88.27.104.5", "es", "Spain"), ("79.116.40.21", "es", "Spain"), ("2.26.8.14", "es", "Spain"),
+              ("91.64.88.3", "de", "Germany"), ("185.220.101.7", "de", "Germany"), ("1.12.4.4", "cn", "China"),
+              ("73.162.9.200", "us", "United States"), ("98.207.11.4", "us", "United States"),
+              ("2.26.89.30", "nl", "Netherlands"), ("86.81.20.17", "nl", "Netherlands"),
+              ("81.13.70.2", "fr", "France"), ("190.18.4.9", "", "")]
 
 
 def torrents():
@@ -83,7 +90,19 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"rid": int(time.time()), "full_update": True,
                                "torrents": {t["hash"]: t for t in ts}, "server_state": {"connection_status": "connected"}})
         if p in ("sync/torrentPeers",):
-            return self.reply({"rid": 1, "peers": {}})
+            t = next((t for t in ts if t["hash"] == q.get("hash")), None)
+            if not t or not t["upspeed"]:
+                return self.reply({"rid": 1, "peers": {}})
+            r = random.Random(q.get("hash"))   # the same made-up crowd for a torrent each time
+            peers = {}
+            for ip, cc, country in r.sample(DEMO_PEERS, r.randint(6, len(DEMO_PEERS))):
+                up = r.choice([0, 0, r.randint(20_000, 3_000_000)])
+                peers[f"{ip}:{r.randint(1024, 65000)}"] = {
+                    "ip": ip, "port": 6881, "country_code": cc, "country": country,
+                    "client": r.choice(["qBittorrent/5.1.2", "Transmission 4.0.6", "Deluge 2.1.1", "libtorrent/2.0.11"]),
+                    "up_speed": up, "dl_speed": r.choice([0, r.randint(5_000, 400_000)]), "progress": r.random(),
+                    "flags": r.choice(["D U", "u I", "X H"]), "connection": "BT"}
+            return self.reply({"rid": 1, "peers": peers})
         if p in ("torrents/trackers",):
             t = next((t for t in ts if t["hash"] == q.get("hash")), None)
             return self.reply([{"url": t["tracker"], "status": 2, "msg": "", "num_seeds": t["num_complete"],

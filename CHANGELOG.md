@@ -1,12 +1,39 @@
 # Changelog
 
+## 0.4.0
+
+Released December 4, 2026.
+
+### New
+
+- **Check for updates** in the settings: shows the newest release, what's new in it, and how to update the way you installed qbt-stats. Once a day it also checks by itself and shows *update available* next to the version in the header; turn that off in the settings or with `QBT_STATS_UPDATE_CHECK=0`.
+- **Ranks and search in the country and provider lists** (Map and Peers tabs): the top 15 are numbered, and the search boxes find any country or provider with its rank, also beyond the top 15.
+- **Ranks in the details** of a country or provider: "34% of all your upload · #1 of 136 countries", for upload and download, in the chosen period.
+- **Data cap**: for providers or VPNs with a monthly limit. Set it in the settings (amount, upload, download or both, and the day the month starts again). A card on the Overview shows what's used, where the month is heading, and warns at 80% and 100% (also `QBT_STATS_CAP_GB`, `QBT_STATS_CAP_COUNT`, `QBT_STATS_CAP_DAY`).
+- **Ratio goals** (Library tab): a goal for all torrents and one per category, such as 2 for everything and 5 for Linux ISOs. The Library shows each torrent's progress and what it still has to upload. Torrents that reached their goal are listed by size, ready to remove when space is short, and a notification says when torrents reach theirs.
+- **Your trackers** (Health tab): torrents, size, upload in the period and all time, download, ratio and buffer for each tracker you follow. Private trackers are followed until you choose your own with *Choose trackers…*.
+- **Ships at sea** (a little joke in an active torrent's details): the peers connected right now, grouped by the flag they sail under, as 🛡 shielded ships (a known VPN), 🏠 home ships (a home or mobile provider) or 🚢 freighters (a server or seedbox).
+- **Emoji mode** (Settings › Extras, off by default): 🛡 for VPNs, 🚢 for servers and seedboxes and 🏠 for home connections, next to peers and providers.
+- **ⓘ for BitTorrent apps** (Peers › Peer software and the details): what each app is, the systems it runs on, its newest version, whether it's free or has ads, whether it's open source, and where to download it. The list is built in, so it sends no web requests.
+- **`/metrics`** for Prometheus, Grafana and Home Assistant: speeds, connected peers, totals, disk space and the data cap, in Prometheus' text format. Not tested with a real Prometheus, Grafana or Home Assistant yet: reports are welcome.
+- **Export**: every table has a *CSV* button, for Excel, Numbers or Google Sheets, with the numbers behind sizes and times in extra columns. *Show as table* under the charts makes them exportable too. The settings have *Download a backup* of all statistics.
+
+### Fixed
+
+- **The world map** ranks a country by upload, download, new connections and blocked attempts when you point at it. Before, it only showed the rank of what the map was colored by.
+- **The settings window** no longer scrolls sideways (the date format menu was wider than the window); it's also a bit wider now, and the backup button has room above its explanation.
+
 ## 0.3.1
 
 Released December 4, 2026.
 
+### New
+
+- **Update with Claude Code**: ask *"Update qbt-stats"*. Claude compares your version with the newest release and updates it with the installer, Homebrew or Docker, keeping your statistics and settings.
+
 ### Fixed
 
-- **Installing on Windows** stopped with *Access is denied* (*Zugriff verweigert*) on computers where only administrators may create a task that starts at login. The installer now adds qbt-stats to your own startup list instead, which needs no administrator rights, and starts it right away. The installation guide now says to right-click the installer and choose *Run as administrator* on Windows, which sets up the scheduled task that also restarts qbt-stats after a crash.
+- **Installing on Windows** stopped with *Access is denied* (*Zugriff verweigert*) on computers where only administrators may create a task that starts at login. The installer now adds qbt-stats to your own startup list instead, which needs no administrator rights, and starts it right away. The installation guide now says to right-click the installer and choose *Run as administrator* on Windows, which sets up the scheduled task that also restarts qbt-stats after a crash. Thanks to [@stefanrickenbach1-ship-it](https://github.com/stefanrickenbach1-ship-it) for reporting it.
 
 ## 0.3.0
 
