@@ -1,5 +1,54 @@
 # Changelog
 
+## 0.3.0
+
+Released December 4, 2026.
+
+### New
+
+- **Settings in the app.** The ⚙︎ button opens them.
+  - **Service:** the qBittorrent address and login (with a *Test connection* button), the port, access from other devices, notifications and alerts. Saving restarts qbt-stats, and the page follows it to a new port. API keys and passwords are never shown again.
+  - **Display, for each browser:** the theme, speeds in MB/s or Mbit/s (the unit internet plans use), and how dates and times are written. The choices are British (the default), American (Dec 3, 2026, 8:31 PM), a 12- or 24-hour clock with either order, Swiss numbers (1'000'123) with English or Swiss German dates, or the device's own format.
+- **Change the settings from your phone or tablet**, if you allow it. Turn on *…and change these settings* on the computer qbt-stats runs on, or set `QBT_STATS_REMOTE_SETTINGS=1`.
+  - Other devices at home can then change everything in the settings, blocking included, except who may open and change them.
+  - A saved API key or password is never sent to a new qBittorrent address entered on another device; it has to be typed again.
+  - Pausing, limiting and removing torrents still only works on that computer.
+- **Blocking**, in the settings:
+  - **What you can block:** countries, providers, all known VPN services, or single IP addresses. Each choice shows what it received of your upload in the last 30 days, or that it never connected at all.
+  - **How it works:** countries, providers and VPNs become an IP filter file for qBittorrent. Single IP addresses go into qBittorrent's own list of banned IPs.
+  - **Your own blocklist:** a `.dat` or `.p2p` list qBittorrent already uses is merged, not replaced. The settings show what it blocks, marked *Your list*. **Manage it here** turns its countries into blocks you can unblock one by one; the list file itself is never changed. Unblocking everything gives qBittorrent its own settings back.
+  - **VPN recognition:** "All known VPN services" uses the same recognition as the VPN badges, so small or new VPN services still get through. Its list is updated weekly.
+- **Alerts** when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour, and when it's fine again. Turn them off in the settings or with `QBT_STATS_ALERTS=0`.
+- **An ⓘ card for every provider**:
+  - who it is: where it's registered, and whether it's a VPN, a data center or a home provider;
+  - its size: how many addresses it has;
+  - what you exchanged with it: where its peers were, the totals, and its rank among providers;
+  - a short note for well-known networks (Starlink, Proton, M247, Hetzner and others).
+- **An app icon**: torrent pieces stacking up like a bar chart, with the piece being uploaded on top. Phones and tablets can add the dashboard to the home screen.
+- **Pinch and wheel zoom** in a torrent's, country's or provider's details, like on the Overview charts.
+- **↺ Back to …** after zooming into a chart, or press Esc.
+- A note on the first day that explains why many cards are still empty.
+
+### Changed
+
+- **Shorter provider names**: "CDNEXT Datacamp Limited" is now *Datacamp*, "BANDWIDTH-AS Hydra Communications Ltd" *Hydra Communications*. Networks with the same short name show their AS number.
+- **Bar lists give names more room**: the name column is as wide as the longest name needs, up to about half the card, and the bars take the rest.
+- **Charts start where recording began**, instead of showing empty days before it. Zooming out stops there, and on the Live tab the *1 week* and *1 month* buttons wait until that much speed is recorded.
+- **Dates and numbers are in English** everywhere ("3 Dec", "6,282", 24-hour clock), like the rest of the page, instead of the device's language. Pick another format in the settings.
+- **The Live chart's 1-hour view** shows the speed per 10 seconds instead of per minute.
+- **A compact header on phones**: tabs and periods in one swipeable row each, the filter and search behind a *Filter* button. The theme and *Customize* moved into the settings.
+- **Tables become cards on phones**, with the column headers as sort buttons, so nothing scrolls sideways.
+- Controls that do nothing on a tab are hidden there, such as the period on Live and Hall of Fame.
+- *Transfer over time* shows bars for up to 120 days or hours, and a line beyond that.
+- Tooltips close when you scroll or tap elsewhere, and keyboard focus is clearly outlined.
+
+### Fixed
+
+- **Pinch to zoom** follows your fingers for the whole gesture and draws once per screen frame. Before, it stopped after the first step on iPads and phones, zooming out lagged, and new data only loaded once you paused.
+- **The Live chart keeps its last hour after a restart.** The speed samples taken every 1.5 seconds were only kept in memory, so after an update or a reboot the 5-minute view started empty. They are now saved for an hour, about 100 KB.
+- The settings no longer open the theme menu by themselves on iPads.
+- Australia, Cyprus and Somalia were sometimes named after a small territory that shares their code.
+
 ## 0.2.0
 
 Released December 4, 2026.

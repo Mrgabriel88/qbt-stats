@@ -22,6 +22,7 @@ Small, focused pull requests are easiest to review. For bigger ideas, open an is
 | `install.py` | installer for launchd (macOS), systemd (Linux) and Task Scheduler (Windows) |
 | `installers/` | the double-click `.command` and `.bat` files that ship in the release zip |
 | `world.json` | the map, made by `scripts/build_world.py` |
+| `static/` | the app icon (`icon.svg`, PNGs made from `icon-full.svg`) and the web-app manifest |
 | `tests/smoke.py` | starts the service without qBittorrent and checks it answers |
 | `scripts/demo_data.py`, `scripts/fake_qbittorrent.py` | made-up data and a pretend qBittorrent, for trying things and for screenshots |
 | `packaging/qbt-stats.rb` | Homebrew formula template |
@@ -64,6 +65,8 @@ Windows support is the least tried part, so this is especially welcome. Things t
 - **Double-click installer:** unzip a release, run `Install qbt-stats.bat`, and try every branch: no login, API key, user name and password, and qBittorrent not running.
 - **Service:** after a restart or logoff/logon, it should come back (Task Scheduler task `qbt-stats`). The log is in `%LOCALAPPDATA%\qbt-stats\qbt-stats.log`.
 - **Notifications:** at the bottom of the Overview tab, "Send this week's summary now" should show a Windows toast.
+- **Blocking** (⚙︎ → Blocking): block a small country you get no upload from, and check that qBittorrent's *Options → Connection → IP filtering* points at `ipfilter-a.dat` or `ipfilter-b.dat` in `%LOCALAPPDATA%\qbt-stats`. Unblock it, and the setting should be back to what it was.
+- **Settings page** (⚙︎): change the port and save. qbt-stats should restart on the new port within a few seconds, and the page should follow it. Then change it back.
 - **Disk space** on the Health tab should match the drive qBittorrent downloads to.
 - **Other devices:** a phone on the same Wi-Fi should open `http://<pc-name>.local:8899` or `http://<pc-ip>:8899` read-only (Windows Firewall may ask first).
 - **Uninstall:** `Uninstall qbt-stats.bat` removes the task, and `--purge` also removes the data.

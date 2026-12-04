@@ -45,6 +45,11 @@ def main():
             checks = {
                 "page": get("/")[0] == 200,
                 "map": get("/world.json")[0] == 200,
+                "icon and web-app manifest": all(get(u)[0] == 200 for u in ("/static/icon.svg", "/static/manifest.webmanifest", "/favicon.ico")),
+                "only icon files are served": get("/static/../qbt_stats.py")[0] == 404,
+                "settings readable here": "qbt_url" in json.loads(get("/api/settings")[1]),
+                "blocking readable here": "countries" in json.loads(get("/api/blocks")[1]),
+                "network card": get("/api/ispinfo?asn=13335")[0] == 200 and get("/api/ispinfo?asn=x")[0] == 404,
                 "version": json.loads(get("/api/version")[1])["version"],
                 "stats": "can_act" in json.loads(get("/api/stats?period=week")[1]),
                 "fame": get("/api/fame?unit=day")[0] == 200,
