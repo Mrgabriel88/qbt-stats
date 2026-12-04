@@ -2,9 +2,22 @@
 
 ## 0.2.0
 
-- Zoom the overview charts with the mouse wheel, a trackpad pinch or two fingers on a touchscreen; the page's period follows.
-- The live speed chart reaches from 5 minutes back to a year: zoom it, or pick 5 min, 1 hour, 1 day, 1 week or 1 month. Speed is now stored per minute for 35 days, and per hour beyond that.
-- The By category and By tag tables fit without sideways scrolling.
+Released December 4, 2026.
+
+### New
+
+- **Zoom the charts.** Use the mouse wheel, pinch on a trackpad, or pinch with two fingers on a touchscreen. On the Overview tab, *Transfer over time* and *Upload speed* zoom around the pointer, from 6 hours out to everything recorded, and the rest of the page follows the new period. Dragging across a chart to pick a range still works.
+- **Speed over a longer time.** The Live tab's speed chart now reaches from the last 5 minutes back to a year. Zoom it, or pick 5 min, 1 hour, 1 day, 1 week or 1 month. In the longer views each point is an average, and hovering it also shows the fastest moment in that stretch. Gaps show when the computer was off.
+- Speed is now kept per minute for 35 days, and per hour beyond that, as before. The history behind the new views starts when you update, so the week and month views fill in over the following days.
+- `/api/speed?span=<seconds>` returns that speed history for your own scripts.
+
+### Fixed
+
+- The *By category* and *By tag* tables fit their boxes without sideways scrolling. On phones they leave out *Size* and *Per GB stored*.
+
+### Updating
+
+Your statistics and settings are kept. Update the way you installed: run the new double-click installer, `brew upgrade qbt-stats`, `docker compose pull && docker compose up -d`, or `git pull` and then `python3 install.py`.
 
 ## 0.1.0
 
