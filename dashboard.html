@@ -512,6 +512,8 @@ body.readonly .act-only { display: none !important; }
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
+// date language: the browser's, or ?lang=en-US in the address
+const LOCALE = (() => { try { const l = new URLSearchParams(location.search).get("lang"); return l ? [Intl.getCanonicalLocales(l)[0]] : []; } catch { return []; } })();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function bytes(n) {
   n = n || 0; const u = ["B","KB","MB","GB","TB","PB"]; let i = 0;
@@ -527,18 +529,18 @@ function dur(s) {
 const ago = t => { const s = Date.now()/1000 - t; return s < 90 ? "just now" : s < 5400 ? Math.round(s/60)+" min ago" : s < 172800 ? Math.round(s/3600)+" h ago" : Math.round(s/86400)+" days ago"; };
 const flag = cc => cc && cc.length === 2 && cc !== "??" ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1A5 + c.charCodeAt(0))) + " " : "";
 const pct = (v, t) => { const p = t ? v / t * 100 : 0; return p > 0 && p < 1 ? "<1%" : Math.round(p) + "%"; };
-const num = n => Math.round(n || 0).toLocaleString();
+const num = n => Math.round(n || 0).toLocaleString(LOCALE);
 const plural = (n, w) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
-const dateStr = t => new Date(t * 1000).toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" });
-const dtStr = t => new Date(t * 1000).toLocaleString([], { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const dateStr = t => new Date(t * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" });
+const dtStr = t => new Date(t * 1000).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 // When a peak happened: the exact minute when recorded, else the hour it fell in (older data)
 function moment(exact, hour, withDay = true) {
   const day = withDay ? { weekday: "short", day: "numeric", month: "short" } : {};
   const hm = { hour: "2-digit", minute: "2-digit" };
-  if (exact) return new Date(exact * 1000).toLocaleString([], { ...day, ...hm });
+  if (exact) return new Date(exact * 1000).toLocaleString(LOCALE, { ...day, ...hm });
   if (!hour) return "";
   const a = new Date(hour * 1000), b = new Date((hour + 3600) * 1000);
-  return (withDay ? a.toLocaleDateString([], day) + ", " : "") + a.toLocaleTimeString([], hm) + "–" + b.toLocaleTimeString([], hm);
+  return (withDay ? a.toLocaleDateString(LOCALE, day) + ", " : "") + a.toLocaleTimeString(LOCALE, hm) + "–" + b.toLocaleTimeString(LOCALE, hm);
 }
 const isStopped = s => /^(stopped|paused)/.test(s || "");
 const STATE_NAMES = { uploading: "Seeding", stalledUP: "Seeding (idle)", forcedUP: "Seeding (forced)", queuedUP: "Queued",
@@ -708,9 +710,9 @@ function renderOverview() {
   lineChart($("#speed-chart"), sp.series, [{ k: "avg", c: "var(--up)", n: "Average" }, { k: "peak", c: "var(--aqua)", n: "Peak" }], { hourly: d.hourly, fmt: speed, height: 170, brush: brushTo });
 
   const r = d.records, rec = [];
-  const when = (t, o) => new Date(t * 1000).toLocaleString([], o);
+  const when = (t, o) => new Date(t * 1000).toLocaleString(LOCALE, o);
   const tLink = x => x.hash ? `<a class="lnk" href="#" data-open="t:${esc(x.hash)}">${esc(x.name)}</a>` : esc(x.name);
-  if (r.best_day) rec.push(["Best day", bytes(r.best_day.v), new Date(r.best_day.d + "T00:00").toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" })]);
+  if (r.best_day) rec.push(["Best day", bytes(r.best_day.v), new Date(r.best_day.d + "T00:00").toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short" })]);
   if (r.best_hour) rec.push(["Best hour", bytes(r.best_hour.v), when(r.best_hour.hour, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })]);
   if (r.best_week) rec.push(["Best week", bytes(r.best_week.v), "week of " + when(r.best_week.first, { day: "numeric", month: "short" })]);
   if (r.peak_speed) rec.push(["Fastest upload", speed(r.peak_speed.up_max), moment(r.peak_speed.up_max_at, r.peak_speed.hour)]);
@@ -747,7 +749,7 @@ function heatmap() {
   if (!cells.length) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
   const m = {}; let max = 0;
   cells.forEach(c => { m[c.wd + "-" + c.h] = c; max = Math.max(max, c.up / c.hours); });
-  const days = [1, 2, 3, 4, 5, 6, 0], names = days.map(d => new Date(2024, 0, 7 + d).toLocaleDateString([], { weekday: "short" }));
+  const days = [1, 2, 3, 4, 5, 6, 0], names = days.map(d => new Date(2024, 0, 7 + d).toLocaleDateString(LOCALE, { weekday: "short" }));
   let h = `<div class="heat"><span></span>${Array.from({ length: 24 }, (_, i) => `<span class="hl">${i % 3 ? "" : i}</span>`).join("")}`;
   days.forEach((wd, i) => {
     h += `<span class="rl">${names[i]}</span>`;
@@ -796,7 +798,7 @@ function renderLive() {
   $("#lv-n").textContent = num(L.torrents.length);
   $("#lv-peers").textContent = `${plural(L.peers, "peer")} connected · ${num(L.dht)} DHT nodes`;
   $("#lv-conn").textContent = L.status ? "· " + (CONN[L.status] || L.status) : "";
-  const tfmt = (b, long) => new Date(b * 1000).toLocaleTimeString([], long ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+  const tfmt = (b, long) => new Date(b * 1000).toLocaleTimeString(LOCALE, long ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
   lineChart($("#lv-chart"), liveHist, [{ k: "up", c: "var(--up)", n: "Upload" }, { k: "down", c: "var(--down)", n: "Download" }],
     { fmt: speed, area: true, height: 200, labelFn: tfmt });
   const ts = L.torrents.filter(matchesSearch).sort((a, b) => b.up - a.up), anyDown = ts.some(t => t.down > 0);
@@ -983,7 +985,7 @@ function renderPeers() {
   $("#bl-rate").textContent = b.total ? num(b.total / Math.max(1, (data.end - from) / 3600)) : "–";
   lineChart($("#blocked-chart"), b.series, [{ k: "n", c: "var(--violet)", n: "Blocked attempts" }], { hourly: data.hourly, fmt: num, height: 160, area: true, brush: brushTo });
   bars("#bl-countries", b.countries.map(r => ({ ...r, key: r.cc })).slice(0, 10), "n", b.total, "var(--violet)", cLink, num);
-  $("#bl-note").textContent = (b.since ? `History starts ${new Date(b.since * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}: qBittorrent only keeps its last 20,000 blocked attempts, and those were loaded when this feature started. ` : "") +
+  $("#bl-note").textContent = (b.since ? `History starts ${new Date(b.since * 1000).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" })}: qBittorrent only keeps its last 20,000 blocked attempts, and those were loaded when this feature started. ` : "") +
     "Country = where the IP's network is registered.";
 }
 
@@ -1064,7 +1066,7 @@ function uptime() {
   $("#u-conn").textContent = run ? (t.connected / run * 100).toFixed(1) + "%" : "–";
   $("#u-conn-sub").textContent = run ? `of running time · firewalled ${dur(t.firewalled)}, no connection ${dur(t.disconnected)}` : "";
   $("#u-sess").textContent = d.qbt_started ? dur(d.now - d.qbt_started) : "Not running";
-  $("#u-sess-sub").textContent = d.qbt_started ? "since " + new Date(d.qbt_started * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" }) : "";
+  $("#u-sess-sub").textContent = d.qbt_started ? "since " + new Date(d.qbt_started * 1000).toLocaleString(LOCALE, { dateStyle: "medium", timeStyle: "short" }) : "";
   $("#u-legend").innerHTML = STATES.map(([k, n]) => `<span><span class="sq" style="background:var(--st-${k})"></span>${n}</span>`).join("");
   $("#u-from").textContent = u.timeline.length ? label(u.timeline[0].b, u.hourly) + (u.since > d.start ? " (uptime recording started)" : "") : "";
   $("#u-to").textContent = d.end < d.now - 3600 ? label(u.timeline[u.timeline.length - 1]?.b || "", u.hourly) : "now";
@@ -1122,9 +1124,9 @@ function unitSpan(t0) {
 }
 function unitName(t0) {
   const [a] = unitSpan(t0), u = fame.unit;
-  return u === "day" ? a.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short", year: "numeric" })
-    : u === "week" ? "Week of " + a.toLocaleDateString([], { day: "numeric", month: "short", year: "numeric" })
-    : a.toLocaleDateString([], { month: "long", year: "numeric" });
+  return u === "day" ? a.toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short", year: "numeric" })
+    : u === "week" ? "Week of " + a.toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" })
+    : a.toLocaleDateString(LOCALE, { month: "long", year: "numeric" });
 }
 const MEDAL = ["🥇", "🥈", "🥉"];
 const rankCell = i => [MEDAL[i] || String(i + 1), i + 1];
@@ -1542,8 +1544,8 @@ function breakdown(sel, rows, t, showConns, nameFn = r => esc(r.name), first = "
 function label(b, hourly, long) {
   if (!b) return "";
   const d = new Date(b.replace(" ", "T") + (b.length === 10 ? "T00:00" : ""));
-  if (hourly) return long ? d.toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
-  return d.toLocaleDateString([], long ? { weekday: "short", month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" });
+  if (hourly) return long ? d.toLocaleString(LOCALE, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  return d.toLocaleDateString(LOCALE, long ? { weekday: "short", month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" });
 }
 function niceStep(span, fmt) {  // ~4 gridlines at round numbers of the unit the labels use
   const base = fmt === num ? 1000 : 1024;

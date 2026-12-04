@@ -6,6 +6,28 @@ A small background service that records your [qBittorrent](https://www.qbittorre
 
 It is one Python file plus one HTML page. It needs no dependencies beyond Python 3.9+, and your data stays on your computer.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshots/overview-dark.png">
+  <img alt="The Overview tab: upload and download for the last 30 days, speeds and records" src="docs/screenshots/overview.png">
+</picture>
+
+<table>
+  <tr>
+    <td width="50%"><img alt="World map of upload by country" src="docs/screenshots/map.png"><br><b>Map</b>: where your upload goes</td>
+    <td width="50%"><img alt="Hall of Fame with the top days" src="docs/screenshots/fame.png"><br><b>Hall of Fame</b>: your best days, weeks and months</td>
+  </tr>
+  <tr>
+    <td><img alt="Peers by ISP, connection type and client" src="docs/screenshots/peers.png"><br><b>Peers</b>: ISPs, VPNs and data centers, clients</td>
+    <td><img alt="Library of torrents with upload and ratio" src="docs/screenshots/library.png"><br><b>Library</b>: every torrent's upload, ratio and seeding time</td>
+  </tr>
+  <tr>
+    <td><img alt="Health: uptime, disk space and trackers" src="docs/screenshots/health.png"><br><b>Health</b>: uptime, disk space and trackers</td>
+    <td><img alt="The Overview tab in dark mode" src="docs/screenshots/overview-dark.png"><br>Light, dark and automatic themes</td>
+  </tr>
+</table>
+
+<sub>Screenshots show made-up demo data (see <a href="#trying-it-with-demo-data">below</a>).</sub>
+
 ## Quick start
 
 1. In qBittorrent, turn on **Tools → Options → Web UI**.
@@ -220,6 +242,18 @@ GitHub Actions tests every change on real machines:
 - **Docker:** the image builds and starts.
 
 Notifications on Linux and Windows haven't been tested yet. Bug reports are welcome.
+
+## Trying it with demo data
+
+To look around without qBittorrent, or to make screenshots, generate made-up statistics and run the dashboard on them:
+
+```bash
+python3 scripts/demo_data.py /tmp/qbt-demo
+python3 scripts/fake_qbittorrent.py /tmp/qbt-demo &    # a pretend qBittorrent for the Live tab
+QBT_STATS_DIR=/tmp/qbt-demo QBT_STATS_PORT=8897 QBT_URL=http://127.0.0.1:18080 QBT_STATS_NOTIFY=0 python3 qbt_stats.py
+```
+
+Then open http://localhost:8897. All torrents in it are freely shareable files, such as Linux images and open movies, and all traffic is invented. Add `?lang=en-US` to the address (e.g. `http://localhost:8897/?lang=en-US`) to show dates in another language than your browser's.
 
 ## Credits
 
