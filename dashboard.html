@@ -98,10 +98,11 @@ body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !
 .zoom-reset { margin-left: auto; }
 .zoom-reset + .hint2 { margin-left: 8px; }
 /* settings */
-#settings { width: min(560px, 94vw); max-height: 90vh; overflow: auto; }
+#settings { width: min(680px, 94vw); max-height: 90vh; overflow: hidden auto; }
+#settings * { max-width: 100%; }   /* nothing wider than the window: no sideways scrolling */
 #settings h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 18px 0 8px; font-weight: 600; }
 #settings h3:first-of-type { margin-top: 4px; }
-#settings .f { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; align-items: center; margin: 8px 0; }
+#settings .f { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 6px 12px; align-items: center; margin: 8px 0; }
 #settings .f > select, #settings .f > .seg { justify-self: start; }
 #settings .f > label:first-child, #settings .f > .lbl { color: var(--text-secondary); font-size: 13px; }
 #settings input[type=text], #settings input[type=url], #settings input[type=password], #settings input[type=number] {
@@ -112,6 +113,7 @@ body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !
 #settings .chk.s-sub { margin-left: 24px; }
 #settings .logins { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
 #settings .s-hint { font-size: 12px; color: var(--text-secondary); grid-column: 2; margin-top: -2px; }
+#settings .btn + .s-hint { margin-top: 8px; }
 #settings .test-out { font-size: 12px; }
 #settings .test-out.ok { color: var(--st-connected); } #settings .test-out.bad { color: var(--danger); }
 #settings [disabled] { opacity: .55; cursor: not-allowed; }
@@ -165,6 +167,23 @@ body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !
 .ver { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px;
   padding: 1px 7px; margin-left: -4px; align-self: center; font-variant-numeric: tabular-nums; }
 .ver:empty { display: none; }
+.ver.new { color: #fff; background: var(--up); border-color: var(--up); cursor: pointer; }
+.upd-out { font-size: 13px; line-height: 1.5; }
+.csv-btn { margin-top: 6px; float: right; opacity: .7; }
+.ships { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px 16px; }
+.ship { display: flex; gap: 8px; align-items: flex-start; font-size: 13px; line-height: 1.6; }
+.ship .fl { font-size: 20px; line-height: 1.2; }
+.goal-grid { display: grid; grid-template-columns: auto 90px; gap: 6px 12px; align-items: center; margin: 8px 0; max-width: 360px; font-size: 13px; }
+.goal-grid input { width: 80px; }
+.prog { display: inline-block; width: 70px; height: 8px; border-radius: 4px; background: var(--grid, rgba(127,127,127,.15)); vertical-align: middle; margin-right: 6px; overflow: hidden; }
+.prog > i { display: block; height: 100%; background: var(--up); }
+.trk-pick { columns: 2 220px; font-size: 13px; margin: 8px 0; }
+.trk-pick label { display: block; padding: 2px 0; break-inside: avoid; }
+.csv-btn:hover, .csv-btn:focus-visible { opacity: 1; }
+.more-btn + .csv-btn { margin-top: 10px; }
+.upd-out:empty { display: none; }
+.upd-out .notes { margin: 6px 0; padding: 8px 10px; background: var(--surface-2, rgba(127,127,127,.08)); border-radius: 6px; font-size: 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+.upd-out code { font-size: 12px; }
 h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
 h2 .sub { font-weight: 400; }
 .status { color: var(--text-secondary); font-size: 12px; width: 100%; }
@@ -235,7 +254,9 @@ table.sortable th.desc::after { content: "▼"; opacity: 1; }
 /* a name with badges or an ⓘ: only the name itself shortens, the badges and the ⓘ always stay visible */
 .bars .name:has(> .info) { display: flex; align-items: center; min-width: 0; text-overflow: clip; }
 .bars .name:has(> .info) > :is(a, .t) { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
-.bars .name:has(> .info) > :is(.badge, .info, .sub) { flex: none; }
+.bars .name:has(> .info) > :is(.badge, .info, .sub, .rk) { flex: none; }
+.bars .rk { display: inline-block; min-width: 2.2em; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+.list-q, .isp-q { width: 170px; max-width: 45%; margin-bottom: 8px; }
 .bars .name:has(> .info) > .sub { margin-left: 4px; }
 .bars .bar { height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
 .bars .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
@@ -337,6 +358,14 @@ body.customizing .plain > .cz { background: var(--surface-1); }
 [data-card].dragging { opacity: .4; }
 [data-card].over { outline: 2px solid var(--up); outline-offset: 2px; border-radius: 10px; }
 [data-card].is-hidden { display: none; }
+[data-card].off { display: none !important; }
+.cap-bar { position: relative; height: 14px; border-radius: 7px; background: var(--grid, rgba(127,127,127,.15)); overflow: hidden; margin: 10px 0 8px; }
+.cap-bar > div { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 7px; }
+#cap-fc { background: var(--up); opacity: .25; }
+#cap-used { background: var(--up); z-index: 1; }
+.cap-bar.warn #cap-used, .cap-bar.warn #cap-fc { background: #e8a317; }
+.cap-bar.over #cap-used, .cap-bar.over #cap-fc { background: var(--danger); }
+.cap-txt { font-size: 13px; }
 body.customizing [data-card].is-hidden { display: block; opacity: .45; }
 #pinned-head { margin: 14px 0 -4px; font-size: 12px; color: var(--text-secondary); }
 .fame-ctl { grid-column: span 2; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
@@ -408,6 +437,11 @@ body.readonly .act-only { display: none !important; }
         <div class="card tile"><div class="label">Ratio (up ÷ down)</div><div class="value" id="t-ratio">–</div><div class="delta" id="t-ratio-d"></div></div>
         <div class="card tile"><div class="label" id="t-n-label">Torrents with traffic</div><div class="value" id="t-n">–</div><div class="delta" id="t-n-d"></div></div>
       </div>
+    </section>
+    <section class="card off" data-card="ov-cap" data-title="Data cap" id="cap-card">
+      <div class="ctl"><h2 style="margin:0">Data cap <span class="sub" id="cap-sub"></span></h2><span class="spacer"></span><span class="sub" id="cap-days"></span></div>
+      <div class="cap-bar"><div id="cap-used"></div><div id="cap-fc"></div></div>
+      <div class="cap-txt" id="cap-txt"></div>
     </section>
     <section class="card" data-card="ov-transfer" data-title="Transfer over time">
       <h2>Transfer over time</h2>
@@ -485,14 +519,14 @@ body.readonly .act-only { display: none !important; }
         <span style="margin-left:12px"><span class="sq" style="background:var(--map-empty)"></span>no data</span></div>
       <p class="note" id="map-note"></p>
     </section>
-    <section class="card half" data-card="mp-cup" data-title="Top countries uploaded to"><h2>Top countries uploaded to</h2><ul class="bars" id="c-up"></ul></section>
-    <section class="card half" data-card="mp-cdown" data-title="Top countries downloaded from"><h2>Top countries downloaded from</h2><ul class="bars" id="c-down"></ul></section>
+    <section class="card half" data-card="mp-cup" data-title="Top countries uploaded to"><div class="ctl"><h2 style="margin:0">Top countries uploaded to</h2><span class="spacer"></span><input type="search" class="list-q" data-list="up" placeholder="Search countries" aria-label="Search countries uploaded to" autocomplete="off"></div><ul class="bars" id="c-up"></ul></section>
+    <section class="card half" data-card="mp-cdown" data-title="Top countries downloaded from"><div class="ctl"><h2 style="margin:0">Top countries downloaded from</h2><span class="spacer"></span><input type="search" class="list-q" data-list="down" placeholder="Search countries" aria-label="Search countries downloaded from" autocomplete="off"></div><ul class="bars" id="c-down"></ul></section>
   </div>
 
   <!-- ============================== PEERS -->
   <div class="board" data-tab="peers">
-    <section class="card half" data-card="pr-iup" data-title="Top ISPs uploaded to"><h2>Top ISPs uploaded to</h2><ul class="bars" id="i-up"></ul></section>
-    <section class="card half" data-card="pr-idown" data-title="Top ISPs downloaded from"><h2>Top ISPs downloaded from</h2><ul class="bars" id="i-down"></ul></section>
+    <section class="card half" data-card="pr-iup" data-title="Top ISPs uploaded to"><div class="ctl"><h2 style="margin:0">Top ISPs uploaded to</h2><span class="spacer"></span><input type="search" class="isp-q" data-list="up" placeholder="Search providers" aria-label="Search providers uploaded to" autocomplete="off"></div><ul class="bars" id="i-up"></ul></section>
+    <section class="card half" data-card="pr-idown" data-title="Top ISPs downloaded from"><div class="ctl"><h2 style="margin:0">Top ISPs downloaded from</h2><span class="spacer"></span><input type="search" class="isp-q" data-list="down" placeholder="Search providers" aria-label="Search providers downloaded from" autocomplete="off"></div><ul class="bars" id="i-down"></ul></section>
     <section class="card" data-card="pr-kind" data-title="VPN or home connection?">
       <h2>VPN or home connection? <span class="sub">(estimate)</span></h2>
       <div id="kind"></div>
@@ -528,6 +562,12 @@ body.readonly .act-only { display: none !important; }
       <h2 id="tt-title">Most popular torrents</h2>
       <div id="torrents"></div>
       <p class="note"><span class="act-only">Tick torrents to pause, resume, limit or remove them. </span>Click a name for its details.</p>
+    </section>
+    <section class="card" data-card="lb-goals" data-title="Ratio goals">
+      <div class="ctl"><h2 style="margin:0">Ratio goals</h2><span class="sub" id="goal-sum"></span><span class="spacer"></span>
+        <button class="btn small" id="goal-edit">Set goals…</button></div>
+      <div id="goal-form" hidden></div>
+      <div id="goal-body"></div>
     </section>
     <section class="card" data-card="lb-dead" data-title="Dead weight">
       <div class="ctl"><h2 style="margin:0">Dead weight</h2><span class="sub">no upload or download for more than</span>
@@ -592,6 +632,13 @@ body.readonly .act-only { display: none !important; }
       <div id="trackers"></div>
       <p class="note">Checked every 15 minutes. “Working (period)” is the share of announces that succeeded. Trackers that were never contacted (often on stopped torrents) count as neither. Click a tracker to see only its torrents.</p>
     </section>
+    <section class="card" data-card="hl-mytrk" data-title="Your trackers">
+      <div class="ctl"><h2 style="margin:0">Your trackers</h2><span class="sub" id="mytrk-sub"></span><span class="spacer"></span>
+        <button class="btn small" id="mytrk-edit">Choose trackers…</button></div>
+      <div id="mytrk-form" hidden></div>
+      <div id="mytrk"></div>
+      <p class="note">All time = qBittorrent's own totals for these torrents, also from before qbt-stats. Buffer = uploaded − downloaded. A tracker's own figures can differ: it also counts other computers on your account, and torrents you removed.</p>
+    </section>
     <section class="card" data-card="hl-traffic" data-title="Traffic per tracker">
       <h2>Traffic per tracker</h2><div id="tracker"></div>
       <p class="note">Each torrent's traffic, grouped by the tracker it's currently using. Click a tracker to filter the page.</p>
@@ -649,6 +696,12 @@ body.readonly .act-only { display: none !important; }
     <label class="chk"><input type="checkbox" id="s-lan"><span>Other devices at home may open it<span class="sub">Phones and tablets on your Wi-Fi can look, but not pause, limit or remove torrents.</span></span></label>
     <label class="chk s-sub"><input type="checkbox" id="s-remote"><span>…and change these settings<span class="sub">Including blocking. Anyone on your Wi-Fi could then change them. Only this computer can turn this on or off.</span></span></label>
     <label class="chk"><input type="checkbox" id="s-notify"><span>Notifications<span class="sub">The Monday summary, and a warning when the download disk is almost full.</span></span></label>
+    <label class="chk"><input type="checkbox" id="s-upd"><span>Look for a new version once a day<span class="sub">Asks GitHub for the newest release; nothing else is sent. A badge next to the version says when there is one.</span></span></label>
+    <div class="f"><label for="s-cap">Monthly data cap</label><div>
+      <input type="number" id="s-cap" min="0" step="any" placeholder="none" style="max-width:90px"> <select id="s-cap-unit"><option value="1">GB</option><option value="1000">TB</option></select>
+      <select id="s-cap-count"><option value="both">upload + download</option><option value="up">upload only</option><option value="down">download only</option></select>
+      from day <select id="s-cap-day"></select>
+      <div class="s-hint">For providers or VPNs with a monthly limit. Leave empty for none. Counted like providers do (1 TB = 1,000 GB); only torrent traffic, so leave some room. Shows a card on the Overview, and warns at 80% and 100%.</div></div></div>
     <label class="chk"><input type="checkbox" id="s-alerts"><span>Tell me when something's wrong<span class="sub">When qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.</span></span></label>
     <div class="note" id="s-fixed" hidden></div>
     <div id="blk" hidden>
@@ -665,8 +718,17 @@ body.readonly .act-only { display: none !important; }
       </div>
       <div id="blk-res"></div>
     </div>
+    <h3>Your data</h3>
+    <div class="f"><span class="lbl">Backup</span><div><a class="btn" id="s-backup" href="/api/backup" download style="text-decoration:none">⤓ Download a backup</a>
+      <div class="s-hint">All recorded statistics in one file. To restore it, stop qbt-stats and put the file as <code>stats.db</code> in the data folder (below), then start it again.</div></div></div>
     <div class="foot" id="s-foot"></div>
   </div>
+  <h3>Updates</h3>
+  <div class="f"><span class="lbl" id="upd-ver">qbt-stats</span><div><button class="btn" id="upd-check">Check for updates</button></div></div>
+  <div id="upd-out" class="upd-out" role="status"></div>
+  <h3>Extras <span style="text-transform:none;letter-spacing:0;font-weight:400">· this browser</span></h3>
+  <label class="chk"><input type="checkbox" id="s-emoji"><span>Emoji mode
+    <span class="sub">🛡 for VPNs, 🚢 for servers and seedboxes and 🏠 for home connections, next to peers and providers.</span></span></label>
   <div class="row"><button class="btn" id="set-cancel">Close</button><button class="btn primary" id="set-save" hidden>Save and restart</button></div>
 </dialog>
 <div class="tip" id="tip"></div>
@@ -681,6 +743,12 @@ const SWISS = new Set(["ch", "chde"]);   // numbers as 1'000'123.45
 const groupNum = (n, l, swiss) => swiss ? n.toLocaleString("en-US", { maximumFractionDigits: 20 }).replace(/,/g, "'") : n.toLocaleString(l);
 let DATE_FMT = "gb";
 try { DATE_FMT = localStorage.getItem("qbt-stats-datefmt") || "gb"; } catch {}
+// Emoji mode (Settings › Extras, off by default): 🛡 VPN, 🚢 server or seedbox, 🏠 home connection next to peers and providers
+let EMOJI = false;
+try { EMOJI = localStorage.getItem("qbt-stats-emoji") === "1"; } catch {}
+const KIND_EMOJI = { vpn: ["🛡", "Known VPN"], dc: ["🚢", "Server or seedbox"], home: ["🏠", "Home or mobile connection"], "?": ["❔", "Unknown connection"] };
+const kindEmoji = k => EMOJI ? `<span title="${KIND_EMOJI[k in KIND_EMOJI ? k : "?"][1]}">${KIND_EMOJI[k in KIND_EMOJI ? k : "?"][0]}</span> ` : "";
+const kindName = r => kindEmoji(r.key) + esc(r.name);
 if (!(DATE_FMT in DATE_FORMATS)) DATE_FMT = "gb";
 const pickLocale = f => { const l = DATE_FORMATS[f]; return l ? [l] : []; };   // [] = the device's own format
 let HOUR = "2-digit";   // "numeric" with a 12-hour clock: 3:04 PM, not 03:04 PM
@@ -817,7 +885,11 @@ const canConfigure = () => canAct() || !!(data && data.can_configure);   // sett
 function render() {
   const d = data, stale = d.now - d.last_ok > 300;
   welcome(); filterDot();
-  if (d.version) $("#ver").textContent = "v" + d.version.replace(/\.0$/, "");
+  if (d.version) {
+    const v = $("#ver"); v.classList.toggle("new", !!d.update);
+    v.textContent = d.update ? `v${d.version.replace(/\.0$/, "")} · update available` : "v" + d.version.replace(/\.0$/, "");
+    v.title = d.update ? `qbt-stats ${d.update} is available. Click for details.` : "qbt-stats version";
+  }
   document.body.classList.toggle("readonly", !canAct());
   if (!canAct()) selected.clear();
   $("#status").className = "status" + (stale ? " bad" : "");
@@ -983,6 +1055,7 @@ function setRange(z) {
 // =========================================================== OVERVIEW
 function renderOverview() {
   const d = data, t = d.totals, P = d.prev;
+  renderCap(d.cap);
   $("#t-up").textContent = bytes(t.up);
   $("#t-down").textContent = bytes(t.down);
   $("#t-ratio").textContent = t.down ? (t.up / t.down).toFixed(2) : (t.up ? "∞" : "–");
@@ -1219,11 +1292,23 @@ const UNKNOWN_COUNTRY_INFO = "Upload that couldn't be matched to one peer, so it
 const cLink = r => r.key && r.key !== "??" ? `<a class="lnk" href="#" data-open="c:${esc(r.key)}">${flag(r.key)}${esc(r.name)}</a>`
   : esc(r.name) + (r.key === "??" ? infoBtn(UNKNOWN_COUNTRY_INFO) : "");
 let world = null, mapInfo = {};
+// The two country lists: the top 15 with their rank, or every country matching the search, still with its rank
+function countryLists() {
+  if (!data) return;
+  const C = data.dims.country, T = data.dim_totals.country || {};
+  [["up", "#c-up", "var(--up)"], ["down", "#c-down", "var(--down)"]].forEach(([f, sel, color]) => {
+    const all = (C.map || C[f]).filter(c => c[f] > 0).sort((a, b) => b[f] - a[f]).map((c, i) => ({ ...c, rank: i + 1 }));
+    const q = ($(`.list-q[data-list="${f}"]`).value || "").trim().toLowerCase();
+    const shown = q ? all.filter(c => (c.name || "").toLowerCase().includes(q) || c.key === q) : all.slice(0, 15);
+    bars(sel, shown, f, T[f], color, cLink, bytes, { ranked: true, max: all.length ? all[0][f] : 0,
+      empty: q ? `No country matching “${esc(q)}” ${f === "up" ? "was uploaded to" : "was downloaded from"} in this period.` : "" });
+  });
+}
+$$(".list-q").forEach(i => i.addEventListener("input", countryLists));
 async function renderMap() {
   pressed("#map-metric", "m", st.m);
   const d = data, C = d.dims.country, T = d.dim_totals.country || {};
-  bars("#c-up", C.up, "up", T.up, "var(--up)", cLink);
-  bars("#c-down", C.down, "down", T.down, "var(--down)", cLink);
+  countryLists();
   if (!world) world = await (await fetch("/world.json")).json();
   const svg = $("#map");
   if (!svg.dataset.ready) initMap(svg);
@@ -1245,16 +1330,20 @@ async function renderMap() {
   $("#ramp-g").style.background = `linear-gradient(90deg,${RAMP.join(",")})`;
   $("#ramp-lo").textContent = vs.length ? fmt(min) : "less";
   $("#ramp-hi").textContent = vs.length ? fmt(max) : "more";
-  const what = { up: "upload", down: "download", conns: "new connections", blocked: "blocked attempts" }[st.m];
   $("#map-note").textContent = (vs.length ? `${rank.length} ${rank.length === 1 ? "country" : "countries"}. ` : "No data for this period yet. ") +
     "Colors use a log scale, so countries with little traffic still show up. " +
     (st.m === "blocked" ? "Blocked attempts are placed by the country where the IP's network is registered." : "Countries come from qBittorrent's lookup of each peer's IP.");
+  // every country's rank by each measure, so the hover box ranks upload and download (and the rest) alike
+  const ranks = {};
+  ["up", "down", "conns", "blocked"].forEach(m => { const o = Object.entries(info).filter(([cc, x]) => x[m] > 0 && cc !== "??").sort((a, b) => b[1][m] - a[1][m]);
+    ranks[m] = { of: o.length }; o.forEach(([cc], i) => ranks[m][cc] = i + 1); });
+  const rk = (m, cc) => ranks[m][cc] ? ` <span class="sub">· #${num(ranks[m][cc])} of ${num(ranks[m].of)}</span>` : "";
   svg.onmousemove = e => {
     const el = e.target.closest("[data-cc]"); if (!el || svg.classList.contains("drag")) return hideTip();
     const cc = el.dataset.cc, x = info[cc];
     const row = (a, b) => `<tr><td style="min-width:0;padding:1px 12px 1px 0;border:0;text-align:left" class="sub">${a}</td><td style="padding:1px 0;border:0">${b}</td></tr>`;
-    showTip(e, `<b>${flag(cc)}${esc(el.dataset.name)}</b>` + (vals[cc] ? `<div class="sub" style="margin-bottom:4px">#${rank.indexOf(cc) + 1} of ${rank.length} by ${what}</div>` : "") +
-      (x ? `<table style="width:auto">${row("Uploaded to", bytes(x.up) + ` <span class="sub">${pct(x.up, T.up)}</span>`)}${row("Downloaded from", bytes(x.down) + ` <span class="sub">${pct(x.down, T.down)}</span>`)}${row("New connections", num(x.conns))}${row("Blocked attempts", num(x.blocked))}</table><div class="sub" style="margin-top:4px">Click for details</div>`
+    showTip(e, `<b>${flag(cc)}${esc(el.dataset.name)}</b>` +
+      (x ? `<table style="width:auto;margin-top:4px">${row("Uploaded to", bytes(x.up) + ` <span class="sub">${pct(x.up, T.up)}</span>` + rk("up", cc))}${row("Downloaded from", bytes(x.down) + ` <span class="sub">${pct(x.down, T.down)}</span>` + rk("down", cc))}${row("New connections", num(x.conns) + rk("conns", cc))}${row("Blocked attempts", num(x.blocked || 0) + rk("blocked", cc))}</table><div class="sub" style="margin-top:4px">Click for details</div>`
          : `<span class="sub">No traffic in this period</span>`));
   };
   svg.onmouseleave = hideTip;
@@ -1345,7 +1434,7 @@ function markDupIsps(list) {
 }
 const iName = r => (r.key && r.key !== "?" ? `<a class="lnk" href="#" data-open="i:${esc(r.key)}">${esc(shortIsp(r.name))}</a>` : `<span class="t">${esc(shortIsp(r.name))}</span>`) +
   (r.dup && r.key && r.key !== "?" ? ` <span class="sub">AS${esc(r.key)}</span>` : "") +
-  (r.extra === "vpn" ? '<span class="badge">VPN</span>' : r.extra === "dc" ? '<span class="badge">server</span>' : "") + ispInfoBtn(r.key);
+  (EMOJI && r.key && r.key !== "?" ? `<span style="margin-left:5px">${kindEmoji(r.extra || "home")}</span>` : r.extra === "vpn" ? '<span class="badge">VPN</span>' : r.extra === "dc" ? '<span class="badge">server</span>' : "") + ispInfoBtn(r.key);
 
 // the ⓘ card: fetched once per network
 const ispInfos = {};
@@ -1355,7 +1444,7 @@ function ispInfoHtml(asn) {
   if (j.error) return "No details for this network.";
   const row = (k, v) => `<span class="k">${k}</span><span>${v}</span>`, T = j.totals;
   const size = j.ipv4 == null ? "" : j.ipv4 >= 1e6 ? `about ${(j.ipv4 / 1e6).toFixed(j.ipv4 >= 1e7 ? 0 : 1)} million` : num(j.ipv4);
-  const kindIcon = { vpn: "🛡", dc: "🖥", home: "🏠" }[j.kind] || "❔";
+  const kindIcon = { vpn: "🛡", dc: EMOJI ? "🚢" : "🖥", home: "🏠" }[j.kind] || "❔";
   return `<b>${flag(j.cc)}${esc(shortIsp(j.name))} <span class="sub" style="font-weight:400">AS${esc(j.asn)}</span></b><div class="ii">` +
     row(kindIcon, esc(j.kind_name)) +
     (j.country ? row("📍", "Registered in " + flag(j.cc) + esc(j.country)) : "") +
@@ -1379,14 +1468,111 @@ const UNKNOWN_INFO = "qBittorrent couldn't tell which app these peers use. Every
   "These peers sent an ID qBittorrent doesn't recognize, or none at all: rare or very new apps, home-made builds, scripts and crawlers that scan torrents, " +
   "or apps that hide their name on purpose. Upload that couldn't be matched to one peer (because the peer left between two checks) is counted here too.";
 const infoBtn = text => `<button type="button" class="info" data-info="${esc(text)}" aria-label="What does this mean?">i</button>`;
+// ---- the ⓘ of a BitTorrent app: what it is, where it runs, what it costs, where to get it. A small list kept in the
+// page (no web requests), checked by hand for each release; versions only where they were confirmed.
+// v: one version for every system, or { w, m, l, a } when the systems differ.
+const CLIENTS_CHECKED = "December 2026";
+const OS = { w: "Windows", m: "macOS", l: "Linux", a: "Android", b: "BSD" };
+const CLIENTS = {
+  "qBittorrent": { v: { w: "5.3.1", m: "5.2.3", l: "5.3.1" }, os: "wml", cost: "Free, no ads", src: "Open source (GPL)", url: "https://www.qbittorrent.org/download",
+    note: "Built on libtorrent. Has a built-in search, RSS downloads and a Web UI (which qbt-stats uses)." },
+  "Transmission": { v: "4.1.4", os: "wml", cost: "Free, no ads", src: "Open source (GPL)", url: "https://transmissionbt.com/download",
+    note: "Small and simple; the default app on many Linux systems and NAS boxes. Has its own engine, not libtorrent." },
+  "Deluge": { v: "2.2.0", os: "wml", cost: "Free, no ads", src: "Open source (GPL)", url: "https://deluge-torrent.org/download/",
+    note: "Built on libtorrent. Often runs as a background service on servers and seedboxes, with a web or remote interface." },
+  "BiglyBT": { v: "4.2", os: "wmla", cost: "Free, no ads", src: "Open source (GPL)", url: "https://www.biglybt.com/download/",
+    note: "The continuation of Vuze (Azureus) by its former developers, without the ads. Runs on Java." },
+  "Vuze": { os: "wml", cost: "Free with ads (there was a paid Plus version)", src: "Mostly open source", url: "https://www.biglybt.com/",
+    note: "No longer developed. Its former developers continue it as BiglyBT. Peers still showing Vuze run an old copy." },
+  "libtorrent": { v: "2.0.13 / 2.1", os: "wmlab", cost: "Free", src: "Open source (BSD)", url: "https://libtorrent.org",
+    note: "Not an app but the engine inside qBittorrent, Deluge and many others. Peers that only say libtorrent use an app built on it that doesn't send its own name: streaming apps, add-ons, scripts or home-made tools." },
+  "μTorrent": { os: "wma", cost: "Free with ads; paid versions without them", src: "Closed source", url: "https://www.utorrent.com",
+    note: "Once the most used app. Belongs to the company behind BitTorrent (the app). On macOS only µTorrent Web, which runs in the browser." },
+  "BitTorrent": { os: "wma", cost: "Free with ads; paid versions without them", src: "Closed source", url: "https://www.bittorrent.com",
+    note: "The app of the company named after the protocol; practically the same as µTorrent." },
+  "rTorrent": { os: "lmb", cost: "Free, no ads", src: "Open source (GPL)", url: "https://github.com/rakshasa/rtorrent",
+    note: "Runs in a terminal. Very common on seedboxes, usually with ruTorrent or Flood as its web interface." },
+  "Tixati": { v: "3.44", os: "wl", cost: "Free, no ads", src: "Closed source", url: "https://www.tixati.com/download/",
+    note: "Detailed peer and bandwidth views. Has its own engine." },
+  "KTorrent": { os: "l", cost: "Free, no ads", src: "Open source (GPL)", url: "https://apps.kde.org/ktorrent/",
+    note: "The app of the KDE desktop on Linux." },
+  "BitComet": { os: "wma", cost: "Free", src: "Closed source", url: "https://www.bitcomet.com",
+    note: "Popular in Asia. Some private trackers don't allow it." },
+  "Xunlei": { os: "wma", cost: "Free; a paid membership for faster downloads", src: "Closed source", url: "https://www.xunlei.com",
+    note: "Also called Thunder; a Chinese download manager. Known for downloading a lot and uploading little." },
+  "FDM": { os: "wmla", cost: "Free", src: "Closed source", url: "https://www.freedownloadmanager.org",
+    note: "Free Download Manager: a download manager for the web that also handles torrents." },
+  "LibreTorrent": { os: "a", cost: "Free, no ads", src: "Open source (GPL)", url: "https://github.com/proninyaroslav/libretorrent",
+    note: "An Android app built on libtorrent, also on F-Droid." },
+  "Folx": { os: "m", cost: "Free; a paid PRO version", src: "Closed source", url: "https://mac.eltima.com/download-manager.html",
+    note: "A download manager for the Mac that also handles torrents." },
+  "BitLord": { os: "wm", cost: "Free with ads", src: "Closed source", url: "https://www.bitlord.com",
+    note: "Built on libtorrent, with streaming and a built-in search." },
+  "Elementum": { os: "wmla", cost: "Free", src: "Open source", url: "https://github.com/elgatito/plugin.video.elementum",
+    note: "An add-on for the Kodi media player that streams torrents while they download." },
+  "MediaGet": { os: "wm", cost: "Free with ads", src: "Closed source", url: "https://mediaget.com",
+    note: "A Russian app with a built-in catalog. Many antivirus programs flag its installer as unwanted software." },
+  "Tribler": { os: "wml", cost: "Free, no ads", src: "Open source (GPL)", url: "https://www.tribler.org",
+    note: "A research project from a Dutch university, with its own onion routing to hide who downloads." },
+  "aria2": { os: "wmla", cost: "Free", src: "Open source (GPL)", url: "https://aria2.github.io",
+    note: "A command-line download tool; apps such as Motrix use it inside." },
+  "Flud": { os: "a", cost: "Free with ads; a paid version without them", src: "Closed source", url: "https://play.google.com/store/apps/details?id=com.delphicoder.flud",
+    note: "A common Android app, built on libtorrent." },
+};
+// the app a dim name belongs to: "Deluge/2.2.0 libtorrent" → Deluge, "uTorrent-macOS/1.3.1" → μTorrent
+const CLIENT_KEYS = Object.keys(CLIENTS).sort((a, b) => b.length - a.length);
+const clientOf = name => { const n = (name || "").toLowerCase().replace(/^[uµ]torrent/, "μtorrent");   // u, µ (micro) or μ (mu)
+  return CLIENT_KEYS.find(k => n.startsWith(k.toLowerCase())); };
+const clientInfoBtn = name => { const k = clientOf(name); return k ? `<button type="button" class="info" data-client="${esc(k)}" aria-label="About ${esc(k)}">i</button>` : ""; };
+function clientInfoHtml(k) {
+  const c = CLIENTS[k], row = (a, b) => `<span class="k">${a}</span><span>${b}</span>`;
+  const oses = [...c.os].map(x => OS[x]).join(", ");
+  return `<b>${esc(k)}</b><div class="ii">` +
+    row("💻", esc(oses)) +
+    (c.v ? row("🆕", (typeof c.v === "string" ? `Newest version: <b>${esc(c.v)}</b>`
+      : "Newest versions: " + Object.entries(c.v).map(([o, v]) => `${OS[o]} <b>${esc(v)}</b>`).join(" · ")) + ` <span class="sub">(as of ${CLIENTS_CHECKED})</span>`) : "") +
+    row("💰", esc(c.cost)) + row("📖", esc(c.src)) +
+    row("⤓", `<a class="lnk" href="${esc(c.url)}" target="_blank" rel="noopener noreferrer">${esc(c.url.replace(/^https?:\/\/(www\.)?/, "").replace(/\/$/, ""))}</a>`) +
+    `</div><div class="ii-note">${esc(c.note)}</div>`;
+}
 const clientName = r => (r.key || r.name) === "Unknown" ? esc(r.name) + infoBtn(UNKNOWN_INFO) : r.extra === "spoofed"
-  ? esc(r.name.replace(/ \(fake – really .*\)$/, "")) + `<span class="badge warn">fake</span> <span class="sub">really ${esc((r.name.match(/really (.*)\)$/) || [])[1] || "?")}</span>`
-  : esc(r.name) + (r.extra === "leech" ? '<span class="badge warn">leech</span>' : "");
+  ? esc(r.name.replace(/ \(fake – really .*\)$/, "")) + `<span class="badge warn">fake</span> <span class="sub">really ${esc((r.name.match(/really (.*)\)$/) || [])[1] || "?")}</span>` + clientInfoBtn((r.name.match(/really (.*)\)$/) || [])[1])
+  : esc(r.name) + (r.extra === "leech" ? '<span class="badge warn">leech</span>' : "") + clientInfoBtn(r.name);
+// The two provider lists: the top 15 with their rank, or what the search finds among all of them (asked from the
+// server, which has every provider of the period), with each one's real rank
+const ispFound = { up: null, down: null }, ispReq = { up: 0, down: 0 };
+function ispLists() {
+  if (!data) return;
+  const D = data.dims, T = data.dim_totals;
+  ["up", "down"].forEach(f => {
+    const top = D.isp[f].filter(c => c[f] > 0), q = ($(`.isp-q[data-list="${f}"]`).value || "").trim();
+    const found = q && ispFound[f] && ispFound[f].q === q ? ispFound[f] : null;
+    const list = q ? (found ? found.results : []) : top;
+    bars(`#i-${f}`, markDupIsps(list.map(c => ({ ...c }))), f, (T.isp || {})[f] || 0, f === "up" ? "var(--up)" : "var(--down)", iName, bytes,
+      { ranked: true, max: top.length ? top[0][f] : 0,
+        empty: !q ? "" : !found ? "Searching…" : `No provider matching “${esc(q)}” ${f === "up" ? "was uploaded to" : "was downloaded from"} in this period.` });
+    if (found && found.more) $(`#i-${f}`).insertAdjacentHTML("beforeend", `<li class="empty sub">and ${num(found.more)} more: type more of the name</li>`);
+  });
+}
+async function ispSearch(f) {
+  const q = ($(`.isp-q[data-list="${f}"]`).value || "").trim(), id = ++ispReq[f];
+  if (!q) { ispFound[f] = null; return ispLists(); }
+  ispLists();
+  try {
+    const p = rangeParams(false); p.set("dim", "isp"); p.set("f", f); p.set("q", q);
+    const r = await fetch("/api/dimsearch?" + p); if (!r.ok) throw 0;
+    const j = await r.json(); if (id !== ispReq[f]) return;
+    ispFound[f] = { q, ...j };
+  } catch { if (id === ispReq[f]) ispFound[f] = { q, results: [], more: 0 }; }
+  ispLists();
+}
+let ispT = {};
+$$(".isp-q").forEach(i => i.addEventListener("input", () => { const f = i.dataset.list; clearTimeout(ispT[f]); ispT[f] = setTimeout(() => ispSearch(f), 200); }));
 function renderPeers() {
   const D = data.dims, T = data.dim_totals, tot = (k, f) => (T[k] || {})[f] || 0;
-  bars("#i-up", markDupIsps(D.isp.up.filter(c => c.up > 0)), "up", tot("isp", "up"), "var(--up)", iName);
-  bars("#i-down", markDupIsps(D.isp.down.filter(c => c.down > 0)), "down", tot("isp", "down"), "var(--down)", iName);
-  breakdown("#kind", D.kind.all, T.kind, true, undefined, "Connection type");
+  ispLists();
+  ["up", "down"].forEach(f => { if ($(`.isp-q[data-list="${f}"]`).value.trim()) ispSearch(f); });   // new period: search it again
+  breakdown("#kind", D.kind.all, T.kind, true, kindName, "Connection type");
   breakdown("#clients", D.client.all, T.client, true, clientName, "Client");
   breakdown("#source", D.source.all, T.source, true, undefined, "Source");
   const b = data.blocked, P = data.prev;
@@ -1406,8 +1592,45 @@ function renderPeers() {
 const nameCell = t => `<a class="lnk" href="#" data-open="t:${esc(t.hash)}">${esc(t.name)}</a>` +
   (t.cat ? ` <a class="badge" href="#" data-filter="cat:${esc(t.cat)}" title="Show only this category">${esc(t.cat)}</a>` : "") +
   (isStopped(t.state) ? ' <span class="badge">paused</span>' : "");
+// ---- ratio goals: a default and per category; progress, and what reached its goal (removable when space is short)
+const goalOf = t => { const g = data.goals || { default: 0, cats: {} }; return g.cats[t.cat] ?? g.default ?? 0; };
+function renderGoals(ts) {
+  const H = list => list.map(t => t.hash), withGoal = ts.filter(t => goalOf(t) > 0);
+  $("#goal-edit").hidden = !canConfigure();
+  if (!withGoal.length) {
+    $("#goal-sum").textContent = "";
+    $("#goal-body").innerHTML = `<div class="empty">No goals yet. A goal says how much to share, as a ratio: 2 means uploading twice a torrent's size. ${canConfigure() ? "Set one for all torrents or per category with <b>Set goals…</b>." : ""}</div>`;
+    return;
+  }
+  const done = withGoal.filter(t => (t.ratio ?? 0) >= goalOf(t)).sort((a, b) => b.size - a.size);
+  const todo = withGoal.filter(t => (t.ratio ?? 0) < goalOf(t)).sort((a, b) => (b.ratio ?? 0) / goalOf(b) - (a.ratio ?? 0) / goalOf(a));
+  const free = done.reduce((a, t) => a + t.size, 0);
+  $("#goal-sum").textContent = `${num(done.length)} of ${num(withGoal.length)} reached`;
+  const prog = t => { const p = Math.min(1, (t.ratio ?? 0) / goalOf(t)); return [`<span class="prog"><i style="width:${(p * 100).toFixed(0)}%"></i></span>${Math.round(p * 100)}%`, p]; };
+  $("#goal-body").innerHTML =
+    (done.length ? `<h3 style="margin:10px 0 4px">Reached their goal <span class="sub">${bytes(free)} you could free by removing them</span></h3>` +
+      table(["Name", "Category", "Size", "Ratio", "Goal"], done.map(t => [N(t), esc(t.cat || "–"), B(t.size), [(t.ratio ?? 0).toFixed(2), t.ratio ?? 0], [goalOf(t).toFixed(1), goalOf(t)]]), { limit: 10, sel: H(done) }) : "") +
+    (todo.length ? `<h3 style="margin:14px 0 4px">On their way</h3>` +
+      table(["Name", "Category", "Ratio", "Goal", "Progress", "Still to upload"], todo.map(t => [N(t), esc(t.cat || "–"), [(t.ratio ?? 0).toFixed(2), t.ratio ?? 0], [goalOf(t).toFixed(1), goalOf(t)], prog(t),
+        B(Math.max(0, goalOf(t) * t.size - (t.up_all || 0)))]), { limit: 10, sel: H(todo) }) : "");
+}
+$("#goal-edit").onclick = () => {
+  const f = $("#goal-form"), g = data.goals || { default: 0, cats: {} };
+  if (!f.hidden) { f.hidden = true; return; }
+  f.innerHTML = `<div class="goal-grid"><span><b>All torrents</b> <span class="sub">(unless their category has its own)</span></span><input type="number" min="0" step="0.1" data-cat="" value="${g.default || ""}" placeholder="none">` +
+    (data.categories || []).map(c => `<span>${esc(c)}</span><input type="number" min="0" step="0.1" data-cat="${esc(c)}" value="${g.cats[c] ?? ""}" placeholder="like all">`).join("") +
+    `</div><button class="btn primary small" id="goal-save">Save goals</button> <span class="sub">Empty = no goal. You get a notification when torrents reach theirs.</span>`;
+  f.hidden = false;
+  $("#goal-save").onclick = async () => {
+    const goals = { default: 0, cats: {} };
+    $$("#goal-form input").forEach(i => { const v = parseFloat(i.value); if (i.dataset.cat === "") goals.default = v || 0; else if (v > 0) goals.cats[i.dataset.cat] = v; });
+    try { const r = await post("/api/library", { goals }); data.goals = r.goals; f.hidden = true; renderGoals(torrents()); toast("Goals saved."); }
+    catch (e) { toast("Not saved: " + e.message, null, true); }
+  };
+};
 function renderLibrary() {
   const ts = torrents(), all = data.period === "all", H = list => list.map(t => t.hash);
+  renderGoals(ts);
   $("#tt-title").textContent = all ? "Most uploaded torrents (all time)" : "Most popular torrents in this period";
   const pop = ts.filter(t => all ? t.up_all : t.up + t.down).sort((a, b) => all ? b.up_all - a.up_all : b.up - a.up || b.down - a.down);
   $("#torrents").innerHTML = pop.length ? table(["Name", "Size", "Uploaded", "Downloaded", ...(all ? [] : ["Seeding time (period)"]), "Seeding time (total)", "Ratio"],
@@ -1468,7 +1691,38 @@ function renderHealth() {
       [`<span class="sub" style="white-space:normal">${esc(t.msg || "")}</span>`, t.msg || ""]]), { limit: 40 })
     : `<div class="empty">${only ? "No tracker problems." : "Waiting for the first tracker check."}</div>`;
   breakdown("#tracker", data.dims.tracker.all, data.dim_totals.tracker, false, r => trLink(r.key) || esc(r.name), "Tracker");
+  renderMyTrackers();
 }
+// ---- your trackers: the ones you follow (private ones until you choose), with all-time ratio and buffer
+const privHosts = () => [...new Set(data.torrents.filter(t => t.private && t.tracker).map(t => t.tracker))].sort();
+const followed = () => data.followed ?? privHosts();
+function renderMyTrackers() {
+  const hosts = followed(), by = {};
+  $("#mytrk-edit").hidden = !canConfigure();
+  $("#mytrk-sub").textContent = data.followed ? "" : hosts.length ? "(your private trackers)" : "";
+  data.torrents.forEach(t => { if (!hosts.includes(t.tracker)) return;
+    const a = by[t.tracker] ||= { n: 0, size: 0, up: 0, down: 0, upAll: 0, downAll: 0 };
+    a.n++; a.size += t.size; a.up += t.up; a.down += t.down; a.upAll += t.up_all || 0; a.downAll += t.down_all || 0; });
+  const rows = hosts.filter(h => by[h]).map(h => ({ h, ...by[h] })).sort((a, b) => b.upAll - a.upAll);
+  $("#mytrk").innerHTML = rows.length ? table(["Tracker", "Torrents", "Size", "Uploaded (period)", "Uploaded (all time)", "Downloaded (all time)", "Ratio", "Buffer"],
+    rows.map(r => { const buf = r.upAll - r.downAll; return [trLink(r.h) || esc(r.h), [num(r.n), r.n], B(r.size), B(r.up), B(r.upAll), B(r.downAll),
+      [r.downAll ? (r.upAll / r.downAll).toFixed(2) : "∞", r.downAll ? r.upAll / r.downAll : 1e9],
+      [`<span style="color:${buf < 0 ? "var(--danger)" : "inherit"}">${buf < 0 ? "−" : ""}${bytes(Math.abs(buf))}</span>`, buf]]; }))
+    : `<div class="empty">${data.followed ? "None of the trackers you chose has torrents right now." : "No private trackers found."}${canConfigure() ? " Pick the trackers to follow with <b>Choose trackers…</b>." : ""}</div>`;
+}
+$("#mytrk-edit").onclick = () => {
+  const f = $("#mytrk-form");
+  if (!f.hidden) { f.hidden = true; return; }
+  const priv = new Set(privHosts()), on = new Set(followed()), count = {};
+  data.torrents.forEach(t => { if (t.tracker) count[t.tracker] = (count[t.tracker] || 0) + 1; });
+  const hosts = Object.keys(count).sort((a, b) => (priv.has(b) - priv.has(a)) || count[b] - count[a]);
+  f.innerHTML = `<div class="trk-pick">${hosts.map(h => `<label><input type="checkbox" value="${esc(h)}"${on.has(h) ? " checked" : ""}> ${esc(h)} <span class="sub">${num(count[h])}${priv.has(h) ? " · private" : ""}</span></label>`).join("")}</div>` +
+    `<button class="btn primary small" id="mytrk-save">Follow these</button> <button class="btn small" id="mytrk-reset">Private ones only</button>`;
+  f.hidden = false;
+  const save = async trackers => { try { const r = await post("/api/library", { trackers }); data.followed = r.trackers; f.hidden = true; renderMyTrackers(); toast("Saved."); } catch (e) { toast("Not saved: " + e.message, null, true); } };
+  $("#mytrk-save").onclick = () => save($$("#mytrk-form input:checked").map(i => i.value));
+  $("#mytrk-reset").onclick = () => save(null);
+};
 
 const STATES = [["connected", "Connected"], ["firewalled", "Firewalled"], ["disconnected", "No connection"], ["stopped", "qBittorrent not running"], ["off", "Computer off / asleep"]];
 function uptime() {
@@ -1675,6 +1929,19 @@ function coverage(j, covered, total, what) {
     They cover <b>${bytes(covered)}</b> of the <b>${bytes(total)}</b> uploaded ${rangeWord()}; the totals and the chart count everything.
     Pick a period after that time for lists that add up.</span></div>`);
 }
+// A little joke: the connected peers as ships, by the flag they sail under. Shielded = a known VPN, home ship = a home
+// or mobile provider, freighter = a server or seedbox; no known country = no flag at all.
+const SHIPS = { vpn: ["🛡", "shielded", "shielded"], home: ["🏠", "home ship", "home ships"], dc: ["🚢", "freighter", "freighters"], "?": ["❔", "of unknown build", "of unknown build"] };
+function shipsHtml(peers) {
+  const fleets = {};
+  peers.forEach(p => { const k = p.cc || "", f = fleets[k] ||= { cc: k, name: p.country || "", n: 0, kinds: {}, cargo: 0 };
+    f.n++; f.kinds[p.kind || "?"] = (f.kinds[p.kind || "?"] || 0) + 1; if (p.up_speed > 0) f.cargo++; });
+  return `<div class="ships">` + Object.values(fleets).sort((a, b) => !a.cc - !b.cc || b.n - a.n || a.name.localeCompare(b.name)).map(f =>
+    `<div class="ship"><span class="fl">${f.cc ? flag(f.cc) : "🏴‍☠️"}</span><span><b>${f.cc ? "Sailing from " + esc(f.name || f.cc.toUpperCase()) : "Sailing under no flag"}</b>` +
+    ` <span class="sub">${plural(f.n, "ship")}${f.cargo ? ` · ${num(f.cargo)} taking cargo from you` : ""}</span><br>` +
+    ["vpn", "home", "dc", "?"].filter(k => f.kinds[k]).map(k => `<span class="badge" style="margin-left:0;margin-right:4px">${SHIPS[k][0]} ${num(f.kinds[k])} ${f.kinds[k] === 1 ? SHIPS[k][1] : SHIPS[k][2]}</span>`).join("") +
+    `</span></div>`).join("") + `</div><p class="note">🛡 shielded = a known VPN · 🏠 home ship = a home or mobile internet provider · 🚢 freighter = a server or seedbox · taking cargo = you're uploading to them right now.</p>`;
+}
 function drawTorrent(j) {
   const t = j.torrent, L = j.live, P = j.props || {}, state = (L && L.state) || t.state;
   const up = j.series.reduce((a, s) => a + s.up, 0), down = j.series.reduce((a, s) => a + s.down, 0);
@@ -1704,6 +1971,7 @@ function drawTorrent(j) {
     <section class="card"><h2>Peer software</h2><ul class="bars" id="dr-cl"></ul></section>
     <section class="card"><h2>ISPs</h2><ul class="bars" id="dr-isp"></ul></section>
     <section class="card"><h2>Connected peers right now <span class="sub">${peers.length ? "(" + num(peers.length) + ")" : ""}</span></h2><div id="dr-peers"></div></section>
+    ${peers.length ? `<section class="card"><h2>⛵ Ships at sea <span class="sub">the peers right now, by flag</span></h2><div id="dr-ships"></div></section>` : ""}
     <section class="card"><h2>Trackers</h2><div id="dr-tr"></div></section>
     ${j.live_error ? `<p class="note">Couldn't get live details from qBittorrent: ${esc(j.live_error)}</p>` : ""}
 
@@ -1715,22 +1983,25 @@ function drawTorrent(j) {
   bars("#dr-cl", j.client, "up", j.client.reduce((a, r) => a + r.up, 0), "var(--up)", clientName);
   bars("#dr-isp", markDupIsps(j.isp), "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
   $("#dr-peers").innerHTML = peers.length ? table(["Peer", "Country", "Software", "Found via", "Upload to them", ...(anyDl ? ["Download"] : []), "They have"],
-    peers.map(p => [[esc(p.ip), p.ip], [p.cc ? `<a class="lnk" href="#" data-open="c:${esc(p.cc)}">${flag(p.cc)}${esc(p.country || p.cc)}</a>` : "", p.country || ""], [esc(p.client) + (p.client === "Unknown" ? infoBtn(UNKNOWN_INFO) : ""), p.client || ""], [esc(p.source), p.source],
+    peers.map(p => [[kindEmoji(p.kind) + esc(p.ip), p.ip], [p.cc ? `<a class="lnk" href="#" data-open="c:${esc(p.cc)}">${flag(p.cc)}${esc(p.country || p.cc)}</a>` : "", p.country || ""], [esc(p.client) + (p.client === "Unknown" ? infoBtn(UNKNOWN_INFO) : ""), p.client || ""], [esc(p.source), p.source],
       [speed(p.up_speed), p.up_speed], ...(anyDl ? [[speed(p.dl_speed), p.dl_speed]] : []), [Math.round(p.progress * 100) + "%", p.progress]]), { limit: 15 })
     : `<div class="empty">${j.live_error ? "" : "No peers connected."}</div>`;
+  if (peers.length) $("#dr-ships").innerHTML = shipsHtml(peers);
   const trs = j.trackers || [];
   $("#dr-tr").innerHTML = trs.length ? table(["Tracker", "Status", "Seeds", "Leechers", "Message"],
     trs.map(x => [[esc(x.host), x.host], [x.status === 4 ? `<span style="color:var(--danger)">${TS[x.status]}</span>` : TS[x.status] || "?", x.status], [x.seeds >= 0 ? num(x.seeds) : "–", x.seeds], [x.leeches >= 0 ? num(x.leeches) : "–", x.leeches],
       [`<span class="sub" style="white-space:normal">${esc(x.msg)}</span>`, x.msg]]), { limit: 8 }) : `<div class="empty">No trackers (DHT/PEX only).</div>`;
 }
+// "· #3 of 135 countries": where this country or provider stands in the period
+const rankText = (j, f) => { const r = j.ranks && j.ranks[f]; return r && r[0] ? ` · <b>#${num(r[0])}</b> of ${num(r[1])} ${j.cc ? "countries" : "providers"}` : ""; };
 function drawCountry(j) {
   const T = j.totals, kind = Object.fromEntries(j.kind.map(r => [r.key, r]));
   const share = k => T.up ? pct((kind[k] || {}).up || 0, T.up) : "–";
   $("#dr-body").innerHTML = `
     <div class="kicker">Country</div><h1>${flag(j.cc)}${esc(j.name)}</h1>
     <section class="card"><div class="mini-tiles">
-      ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload")}
-      ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads") : ""}
+      ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload" + rankText(j, "up"))}
+      ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads" + rankText(j, "down")) : ""}
       ${tile("New connections", num(T.conns))}
       ${tile("Via known VPNs", share("vpn"), "of upload · servers " + share("dc"))}
       ${tile("Blocked attempts", num(j.blocked), "by your IP filter")}
@@ -1747,7 +2018,7 @@ function drawCountry(j) {
   bars("#dr-isp", markDupIsps(j.isp), "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
   $("#dr-t").innerHTML = torrentList(j.torrents);
   const sum = rows => rows.reduce((a, r) => ({ up: a.up + r.up, down: a.down + r.down, conns: a.conns + r.conns }), { up: 0, down: 0, conns: 0 });
-  breakdown("#dr-kind", j.kind, sum(j.kind), true, undefined, "Connection type");
+  breakdown("#dr-kind", j.kind, sum(j.kind), true, kindName, "Connection type");
   breakdown("#dr-cl", j.client, sum(j.client), true, clientName, "Client");
   breakdown("#dr-src", j.source, sum(j.source), true, undefined, "Source");
   coverage(j, j.isp.reduce((a, r) => a + r.up, 0), T.up, "ISPs, torrents, connection types and software");
@@ -1755,11 +2026,11 @@ function drawCountry(j) {
 function drawIsp(j) {
   const T = j.totals;
   $("#dr-body").innerHTML = `
-    <div class="kicker">ISP / network</div><h1>${esc(shortIsp(j.name))}<span class="badge">${esc(j.kind_name)}</span>${ispInfoBtn(j.asn)}</h1>
+    <div class="kicker">ISP / network</div><h1>${esc(shortIsp(j.name))}<span class="badge">${j.kind ? kindEmoji(j.kind) : ""}${esc(j.kind_name)}</span>${ispInfoBtn(j.asn)}</h1>
     <p class="sub" style="margin:6px 0 0">AS${esc(j.asn)}${j.as_cc ? " · registered in " + flag(j.as_cc.toLowerCase()) + esc(j.as_cc.toUpperCase()) : ""}${j.as_name ? " · registered as " + esc(j.as_name) : ""}</p>
     <section class="card"><div class="mini-tiles">
-      ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload")}
-      ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads") : ""}
+      ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload" + rankText(j, "up"))}
+      ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads" + rankText(j, "down")) : ""}
       ${tile("New connections", num(T.conns))}
     </div>
     <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span>${T.down ? `<span><i style="background:var(--down)"></i>Downloaded</span>` : ""}</div>
@@ -1958,8 +2229,31 @@ function table(head, rows, o = {}) {
   return `<table class="sortable" data-limit="${lim}"><thead><tr>${sel ? `<th class="selc nosort"><input type="checkbox" class="pick-all" aria-label="Select all shown rows"></th>` : ""}` +
     head.map((h, i) => `<th tabindex="0" data-i="${i + off}" title="Sort by ${esc(h.replace(/<[^>]+>/g, "") || "name")}">${h}</th>`).join("") + `</tr></thead>` +
     `<tbody>${rows.map((r, i) => `<tr data-o="${i}"${sel && selected.has(sel[i]) ? ' class="picked"' : ""}>${sel ? pick(sel[i]) : ""}${r.map((c, i) => td(c, i)).join("")}</tr>`).join("")}</tbody></table>` +
-    (lim && rows.length > lim ? `<button class="btn more-btn">Show all ${num(rows.length)}</button>` : "");
+    (lim && rows.length > lim ? `<button class="btn more-btn">Show all ${num(rows.length)}</button>` : "") +
+    (rows.length ? `<button class="btn small csv-btn" title="Download this table as a CSV file, for Excel, Numbers or Google Sheets">⤓ CSV</button>` : "");
 }
+// CSV of a table: every row (also those behind "Show all"), in the order shown. A column whose cells carry a number
+// behind the text ("1.20 GB" is 1288490188 bytes) gets that number in an extra column, for sums in a spreadsheet.
+function tableCsv(t) {
+  const cols = [...t.tHead.rows[0].cells].map((th, i) => ({ i, name: th.textContent.trim(), sel: th.classList.contains("selc") })).filter(c => !c.sel);
+  const rows = [...t.tBodies[0].rows];
+  const text = td => (td ? td.textContent : "").replace(/\s+/g, " ").trim();
+  cols.forEach(c => c.raw = rows.some(r => { const td = r.cells[c.i], v = td && td.dataset.v; return v != null && v !== "" && isFinite(v) && v !== text(td).replace(/[,']/g, ""); }));
+  const q = v => /[",\n;]/.test(v) ? `"${String(v).replace(/"/g, '""')}"` : String(v);
+  const head = cols.flatMap(c => c.raw ? [c.name || "Name", (c.name || "Name") + " (number)"] : [c.name || "Name"]);
+  const body = rows.map(r => cols.flatMap(c => { const td = r.cells[c.i]; return c.raw ? [text(td), td && td.dataset.v != null ? td.dataset.v : ""] : [text(td)]; }));
+  return [head, ...body].map(r => r.map(q).join(",")).join("\r\n");
+}
+document.addEventListener("click", e => {
+  const b = e.target.closest(".csv-btn"); if (!b) return;
+  let t = b.previousElementSibling; while (t && t.tagName !== "TABLE") t = t.previousElementSibling;
+  if (!t) return;
+  const card = b.closest("[data-title], section, #drawer"), title = (card && (card.dataset.title || (card.querySelector("h1, h2") || {}).textContent)) || "table";
+  const name = "qbt-stats " + title.replace(/\(.*?\)/g, "").replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, " ") + " " + isoDay(Date.now() / 1000) + ".csv";
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["\ufeff" + tableCsv(t)], { type: "text/csv;charset=utf-8" }));   // the BOM makes Excel read UTF-8
+  a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
 const sorts = {}, expanded = new Set();   // remembered per table (by its container's id) across refreshes
 const tableKey = t => t.parentElement.id || "";
 const cellVal = td => td ? td.dataset.v ?? td.textContent.trim() : "";
@@ -1993,12 +2287,14 @@ function restoreSorts() {
     s && t.querySelector(`th[data-i="${s.i}"]`) ? sortTable(t, s.i, s.dir) : applyLimit(t);
   });
 }
-function bars(sel, list, f, total, color, labelFn, fmt = bytes) {
+// o.ranked: show each row's rank (its `rank`, or its place in the list); o.max: the scale, when the list is a
+// search result that doesn't start at #1; o.empty: what to say when nothing is left
+function bars(sel, list, f, total, color, labelFn, fmt = bytes, o = {}) {
   const el = $(sel);
   list = list.filter(c => c[f] > 0).sort((a, b) => b[f] - a[f]);
-  if (!list.length) { el.innerHTML = `<li class="empty">No data yet.</li>`; return; }
-  const max = list[0][f] || 1;
-  el.innerHTML = list.map(c => { const t = `${esc(c.name)}: ${fmt(c[f])}`; return `<li><span class="name" title="${t}">${labelFn(c)}</span>
+  if (!list.length) { el.innerHTML = `<li class="empty">${o.empty || "No data yet."}</li>`; return; }
+  const max = o.max || list[0][f] || 1;
+  el.innerHTML = list.map((c, i) => { const t = `${esc(c.name)}: ${fmt(c[f])}`; return `<li><span class="name" title="${t}">${o.ranked ? `<span class="rk">${num(c.rank || i + 1)}.</span>` : ""}${labelFn(c)}</span>
     <span title="${t}"><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${color}"></div></span>
     <span class="num"><strong>${fmt(c[f])}</strong> · ${pct(c[f], total)}</span></li>`; }).join("");
 }
@@ -2225,6 +2521,7 @@ let infoOpen = null;
 const infoText = b => b.dataset.info || (b.dataset.infoRef === "unknown" ? UNKNOWN_INFO : "");
 function showInfo(b) {
   const r = b.getBoundingClientRect();
+  if (b.dataset.client && CLIENTS[b.dataset.client]) return showTip({ clientX: r.right, clientY: r.bottom }, clientInfoHtml(b.dataset.client), true);
   if (b.dataset.isp) { const a = b.dataset.isp; if (!(a in ispInfos)) loadIspInfo(a, b); return showTip({ clientX: r.right, clientY: r.bottom }, ispInfoHtml(a), true); }
   showTip({ clientX: r.right, clientY: r.bottom }, esc(infoText(b)), true);
 }
@@ -2234,7 +2531,7 @@ document.addEventListener("click", e => {
   const ib = e.target.closest(".info");
   if (ib) { e.preventDefault(); e.stopPropagation(); if (infoOpen === ib) { infoOpen = null; ib.classList.remove("on"); hideTip(); }
     else { infoOpen?.classList.remove("on"); infoOpen = ib; ib.classList.add("on"); showInfo(ib); } return; }
-  if (infoOpen) { infoOpen.classList.remove("on"); infoOpen = null; hideTip(); }
+  if (infoOpen && !e.target.closest("#tip a")) { infoOpen.classList.remove("on"); infoOpen = null; hideTip(); }
 }, true);
 document.addEventListener("click", e => {
   const th = e.target.closest("table.sortable th:not(.nosort)");
@@ -2332,7 +2629,8 @@ function remoteLan() { $("#s-remote").closest("label").hidden = !$("#s-lan").che
 $("#s-lan").addEventListener("change", remoteLan);
 function settingsBody(withLogin) {
   const b = { qbt_url: $("#s-url").value, port: +$("#s-port").value, lan: $("#s-lan").checked, notify: $("#s-notify").checked, alerts: $("#s-alerts").checked,
-    remote_settings: $("#s-lan").checked && $("#s-remote").checked };
+    remote_settings: $("#s-lan").checked && $("#s-remote").checked, update_check: $("#s-upd").checked,
+    cap_gb: (+$("#s-cap").value || 0) * +$("#s-cap-unit").value, cap_count: $("#s-cap-count").value, cap_day: +$("#s-cap-day").value };
   const fixedLogin = ["QBT_API_KEY", "QBT_USER", "QBT_PASS"].some(k => (srvSettings.fixed || []).includes(k));
   if (withLogin || !fixedLogin) Object.assign(b, { login: loginKind(), key: $("#s-key").value, user: $("#s-user").value, pass: $("#s-pass").value });
   return b;
@@ -2346,13 +2644,65 @@ function fillDateFormats() {
     `<optgroup label="Switzerland">${["ch", "chde"].map(opt).join("")}</optgroup>` + `<optgroup label="Other">${opt("device")}</optgroup>`;
   $("#datefmt").value = DATE_FMT;
 }
+$("#s-emoji").checked = EMOJI;
+$("#s-emoji").onchange = e => {
+  EMOJI = e.target.checked;
+  try { localStorage.setItem("qbt-stats-emoji", EMOJI ? "1" : "0"); } catch {}
+  if (data) render(); if (st.d) openDetail(st.d, true);
+};
 $("#datefmt").onchange = e => {
   DATE_FMT = e.target.value; LOCALE = pickLocale(DATE_FMT); setHour();
   try { localStorage.setItem("qbt-stats-datefmt", DATE_FMT); } catch {}
   if (data) render(); if (liveData) { renderLive(); drawLiveChart(); } if (fame) drawFame(); if (st.d) openDetail(st.d, true);
 };
+$("#s-cap-day").innerHTML = Array.from({ length: 28 }, (_, i) => `<option>${i + 1}</option>`).join("");
+// ---- data cap card: used so far, and where the month is heading (decimal units, as providers count)
+const dec = n => { const u = ["B", "KB", "MB", "GB", "TB", "PB"]; let i = 0; n = n || 0; while (n >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return (i === 0 ? Math.round(n) : n.toFixed(n < 10 ? 2 : n < 100 ? 1 : 0)) + " " + u[i]; };
+function renderCap(c) {
+  $("#cap-card").classList.toggle("off", !c);
+  if (!c) return;
+  const pc = c.used / c.limit, fc = c.forecast != null ? c.forecast / c.limit : null, day = t => new Date(t * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "short" });
+  const left = Math.max(0, Math.ceil((c.end - Date.now() / 1000) / 86400)), what = { up: "upload", down: "download", both: "upload + download" }[c.count];
+  $("#cap-sub").textContent = `${dec(c.limit)} ${what} · ${day(c.start)} – ${day(c.end - 1)}`;
+  $("#cap-days").textContent = left === 1 ? "starts again tomorrow" : `${left} days until it starts again`;
+  $("#cap-used").style.width = Math.min(100, pc * 100).toFixed(1) + "%";
+  $("#cap-fc").style.width = fc == null ? "0" : Math.min(100, fc * 100).toFixed(1) + "%";
+  const bar = $(".cap-bar"); bar.classList.toggle("over", pc >= 1 || (fc || 0) >= 1); bar.classList.toggle("warn", pc < 1 && (fc || 0) < 1 && (pc >= 0.8 || (fc || 0) >= 0.9));
+  $("#cap-txt").innerHTML = `<b>${dec(c.used)}</b> of ${dec(c.limit)} used (${Math.round(pc * 100)}%)` +
+    (pc >= 1 ? ` · <b style="color:var(--danger)">over the cap by ${dec(c.used - c.limit)}</b>`
+      : fc == null ? " · a forecast follows after the first day"
+      : ` · at this pace about <b>${dec(c.forecast)}</b> by ${day(c.end - 1)}` + (fc >= 1 ? ` — <b style="color:var(--danger)">${dec(c.forecast - c.limit)} over</b>; an upload limit would help` : `, ${dec(c.limit - c.forecast)} to spare`));
+}
+// ---- updates: the newest release on GitHub, and how to get it for the way this copy was installed
+const HOW_TO_UPDATE = {
+  installer: v => `Download <a href="https://github.com/Mrgabriel88/qbt-stats/releases/tag/v${esc(v)}" target="_blank" rel="noopener">the zip</a>, unzip it and open the installer again, or run <code>python3 install.py</code> from it. With Claude Code, just ask <i>“Update qbt-stats”</i>. Your statistics and settings are kept.`,
+  git: () => `Run <code>git pull</code> and then <code>python3 install.py</code> in your copy of the project, or ask Claude Code <i>“Update qbt-stats”</i>. Your statistics and settings are kept.`,
+  homebrew: () => `Run <code>brew update && brew upgrade qbt-stats</code>. Homebrew restarts it for you.`,
+  docker: () => `Run <code>docker compose pull && docker compose up -d</code> in the folder with your <code>docker-compose.yml</code>. The statistics stay in their volume.`,
+};
+function showUpdate(u) {
+  const day = t => new Date(t).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" });
+  const L = u.latest;
+  $("#upd-out").innerHTML = u.error && !L ? `Couldn't check: ${esc(u.error)}.`
+    : !L ? "" : !u.newer ? `✓ You have the newest version${u.checked ? ` <span class="sub">(checked ${esc(dtStr(u.checked))})</span>` : ""}.`
+    : `<b>qbt-stats ${esc(L.version)} is available</b>${L.published ? ` <span class="sub">since ${esc(day(L.published))}</span>` : ""}.` +
+      (L.notes ? `<div class="notes">${esc(L.notes.replace(/\r/g, ""))}</div>` : "") +
+      `<div>${(HOW_TO_UPDATE[u.kind] || HOW_TO_UPDATE.installer)(L.version)} <a href="${esc(L.url || "https://github.com/Mrgabriel88/qbt-stats/releases")}" target="_blank" rel="noopener">See the release</a></div>`;
+}
+async function checkUpdate(force) {
+  const b = $("#upd-check"); b.disabled = true; if (force) $("#upd-out").textContent = "Checking…";
+  try { const r = await fetch("/api/update" + (force ? "?force=1" : "")); if (!r.ok) throw 0; showUpdate(await r.json()); }
+  catch { $("#upd-out").textContent = "Couldn't check right now."; }
+  finally { b.disabled = false; }
+}
+$("#upd-check").onclick = () => checkUpdate(true);
+$("#ver").onclick = () => { if ($("#ver").classList.contains("new")) openSettings().then(() => { checkUpdate(false); $("#upd-out").scrollIntoView({ block: "center" }); }); };
 async function openSettings() {
   pressed("#units", "u", SPEED_BITS ? "bits" : "bytes");
+  $("#upd-ver").textContent = "qbt-stats " + ((data && data.version) || "");
+  $("#upd-out").textContent = "";
+  if (data && data.update) checkUpdate(false);
   fillDateFormats();
   $("#srv").hidden = $("#set-save").hidden = true; $("#srv-off").hidden = canConfigure();
   $("#settings").showModal();
@@ -2362,9 +2712,12 @@ async function openSettings() {
     const S = srvSettings = await r.json(), fixed = new Set(S.fixed);
     $("#s-url").value = S.qbt_url; $("#s-port").value = S.port; $("#s-user").value = S.user;
     $("#s-key").value = $("#s-pass").value = "";
-    $("#s-lan").checked = S.lan; $("#s-notify").checked = S.notify; $("#s-alerts").checked = S.alerts; $("#s-remote").checked = S.remote_settings;
+    const big = S.cap_gb >= 1000 && S.cap_gb % 1000 === 0;
+    $("#s-cap").value = S.cap_gb ? (big ? S.cap_gb / 1000 : S.cap_gb) : ""; $("#s-cap-unit").value = big ? "1000" : "1";
+    $("#s-cap-count").value = S.cap_count; $("#s-cap-day").value = String(S.cap_day);
+    $("#s-lan").checked = S.lan; $("#s-notify").checked = S.notify; $("#s-alerts").checked = S.alerts; $("#s-remote").checked = S.remote_settings; $("#s-upd").checked = S.update_check;
     document.querySelector(`[name="s-login"][value="${S.login}"]`).checked = true;
-    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS" };
+    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS", "s-upd": "QBT_STATS_UPDATE_CHECK", "s-cap": "QBT_STATS_CAP_GB", "s-cap-unit": "QBT_STATS_CAP_GB", "s-cap-count": "QBT_STATS_CAP_COUNT", "s-cap-day": "QBT_STATS_CAP_DAY" };
     Object.entries(lock).forEach(([id, k]) => { $("#" + id).disabled = fixed.has(k); $("#" + id).title = fixed.has(k) ? "Set by the environment variable " + k : ""; });
     if (!canAct()) ["s-lan", "s-remote"].forEach(id => { $("#" + id).disabled = true; $("#" + id).title = "Only on the computer qbt-stats runs on"; });
     remoteLan();

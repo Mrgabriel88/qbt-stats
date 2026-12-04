@@ -57,6 +57,11 @@ Details for each option follow [below](#install).
 - **Peak speeds** are measured every 1.5 seconds and stored to the exact minute.
 - **Notifications** (optional): a weekly summary every Monday, a warning before the download disk fills up, and an alert when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.
 - **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything, unless you turn on *…and change these settings* in the settings: then other devices at home can change the settings and blocking too (`QBT_STATS_REMOTE_SETTINGS=1`). Pausing, limiting and removing torrents stays on that computer either way.
+- **Ratio goals** per category, with progress in the Library and a notification when torrents reach theirs.
+- **Your trackers**: ratio and buffer for the trackers you follow, private ones by default.
+- **Data cap**: set a monthly limit in the settings, and a card on the Overview shows what's used and where the month is heading, with warnings at 80% and 100%.
+- **Grafana and Home Assistant**: `http://localhost:8899/metrics` has the current speeds, peers, totals, disk space and data cap in Prometheus' format. *Not tested with Prometheus, Grafana or Home Assistant yet; reports are welcome.*
+- **Export**: every table downloads as CSV, and the settings offer a backup of all statistics in one file.
 - **Settings in the app** (⚙︎ at the top right): the qBittorrent address and login, the port, access from other devices and notifications. For each browser: the theme, MB/s or Mbit/s, and how dates and times are written (British by default, American with AM/PM, Swiss with numbers like 1'000'123, or the device's own format). Saving restarts qbt-stats with the new settings.
 - **Blocking** in the settings: block countries, providers or single IP addresses. qbt-stats shows how much of your upload each one received before you confirm, and keeps any blocklist you already use in qBittorrent. See [Blocking peers](#blocking-peers).
 - **Made for phones too**: a compact header, tables as cards, and *Add to Home Screen* for an app icon.
@@ -126,6 +131,8 @@ On Claude Code versions before 2.1.275, use these two steps instead:
 ```
 
 Then ask: **"Install qbt-stats"**. Later you can say things like *"update qbt-stats"*, *"set up qbt-stats in Docker"* or *"my iPad can't open the qbt-stats dashboard"*.
+
+**Checking for updates:** the settings have a *Check for updates* button, and the header says *update available* when there's a new version, with the steps for how you installed it.
 
 **Updating with Claude Code:** ask *"Update qbt-stats"* (or *"Is there a new version of qbt-stats?"*). Claude compares the version you run with the newest release on GitHub and updates it the way it was installed: the installer, Homebrew or Docker. Your statistics and settings are kept. If the plugin itself is older than the newest release, Claude asks before downloading the release from this repository. To bring the plugin's own instructions up to date too, run `claude plugin marketplace update qbt-stats` and `claude plugin update qbt-stats@qbt-stats` in a terminal, then restart Claude Code.
 
@@ -258,6 +265,7 @@ Good to know:
 - Peer IP addresses never leave your computer.
   - ISP, VPN and country lookups use offline databases, downloaded once a week into the data folder.
   - These are [iptoasn.com](https://iptoasn.com/) (ISP), and [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn) (VPN and data center ranges).
+- Once a day, qbt-stats asks GitHub's API for the newest qbt-stats release, to show *update available*. Only that request is made, with nothing about you or your torrents in it. Turn it off in the settings or with `QBT_STATS_UPDATE_CHECK=0`; the *Check for updates* button in the settings still works.
 - Nothing else is downloaded, and there is no telemetry.
 - All statistics are kept in one SQLite file, `stats.db`, in the data folder.
 
@@ -270,7 +278,7 @@ GitHub Actions tests every change on real machines:
 - **Windows:** the installer sets up the scheduled task (or the startup-list entry) and removes it again.
 - **Docker:** the image builds and starts.
 
-Notifications on Linux and Windows haven't been tested yet. Bug reports are welcome.
+Notifications on Linux and Windows haven't been tested yet, and neither has `/metrics` with a real Prometheus, Grafana or Home Assistant. Bug reports are welcome.
 
 ## Trying it with demo data
 
