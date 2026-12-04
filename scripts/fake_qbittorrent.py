@@ -13,6 +13,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB = sys.argv[1] + "/stats.db" if len(sys.argv) > 1 else "demo-data/stats.db"
 START = time.time()
+# preferences the dashboard may change (IP filter, banned IPs); kept in memory only
+PREFS = {"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
+         "ip_filter_path": "", "banned_IPs": ""}
 rnd = random.Random()
 
 
@@ -58,7 +61,14 @@ class H(BaseHTTPRequestHandler):
         if p == "app/webapiVersion":
             return self.reply("2.15.1")
         if p == "app/preferences":
-            return self.reply({"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0})
+            return self.reply(PREFS)
+        if p == "app/setPreferences":
+            n = int(self.headers.get("Content-Length") or 0)
+            form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
+            PREFS.update(json.loads(form.get("json", "{}")))
+            return self.reply("")
+        if p == "transfer/banPeers":
+            return self.reply("")
         if p == "transfer/info":
             return self.reply({"up_info_speed": sum(t["upspeed"] for t in ts), "dl_info_speed": 0,
                                "up_rate_limit": 0, "dl_rate_limit": 0, "connection_status": "connected",

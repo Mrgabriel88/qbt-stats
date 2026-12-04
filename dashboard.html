@@ -4,6 +4,15 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>qBittorrent stats</title>
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="64x64" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#f6f6f4" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#151515" media="(prefers-color-scheme: dark)">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="qbt-stats">
 <script>try { const t = localStorage.getItem("qbt-stats-theme"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch {}</script>
 <style>
 :root {
@@ -76,6 +85,83 @@ main { max-width: 1180px; margin: 0 auto; padding: 0 20px 90px; }
 header { position: sticky; top: 0; z-index: 5; background: var(--surface-0); padding: 18px 0 12px; margin-bottom: 6px;
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px 12px; border-bottom: 1px solid var(--border); }
 h1 { font-size: 20px; margin: 0; font-weight: 650; }
+.logo { width: 26px; height: 26px; margin-right: -4px; flex: none; }
+.ic-btn { display: inline-flex; align-items: center; gap: 6px; }
+#filters { display: contents; }
+#filters-btn { display: none; position: relative; }
+#open-settings { font-size: 15px; } #open-settings .lbl { font-size: 14px; }
+#filters-btn .dot { position: absolute; top: 4px; right: 4px; width: 7px; height: 7px; border-radius: 50%; background: var(--up); }
+/* controls that do nothing on a tab are hidden there */
+body[data-view="live"] #periods, body[data-view="live"] #range, body[data-view="live"] #filter,
+body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !important; }
+:is(button, select, input, a, th, summary, [tabindex]):focus-visible { outline: 2px solid var(--up); outline-offset: 2px; }
+.zoom-reset { margin-left: auto; }
+.zoom-reset + .hint2 { margin-left: 8px; }
+/* settings */
+#settings { width: min(560px, 94vw); max-height: 90vh; overflow: auto; }
+#settings h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--text-secondary); margin: 18px 0 8px; font-weight: 600; }
+#settings h3:first-of-type { margin-top: 4px; }
+#settings .f { display: grid; grid-template-columns: 150px 1fr; gap: 6px 12px; align-items: center; margin: 8px 0; }
+#settings .f > select, #settings .f > .seg { justify-self: start; }
+#settings .f > label:first-child, #settings .f > .lbl { color: var(--text-secondary); font-size: 13px; }
+#settings input[type=text], #settings input[type=url], #settings input[type=password], #settings input[type=number] {
+  font: inherit; color: var(--text-primary); background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; width: 100%; }
+#settings .chk { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; font-size: 13px; }
+#settings .chk input { margin-top: 2px; }
+#settings .chk .sub { display: block; font-size: 12px; }
+#settings .chk.s-sub { margin-left: 24px; }
+#settings .logins { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+#settings .s-hint { font-size: 12px; color: var(--text-secondary); grid-column: 2; margin-top: -2px; }
+#settings .test-out { font-size: 12px; }
+#settings .test-out.ok { color: var(--st-connected); } #settings .test-out.bad { color: var(--danger); }
+#settings [disabled] { opacity: .55; cursor: not-allowed; }
+#blk-list .r, #blk-res .r { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--border); font-size: 13px; }
+#blk-list .r .n, #blk-res .r .n { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+#blk-list .r .sub, #blk-res .r .sub { font-size: 12px; white-space: nowrap; }
+#blk-list .kind { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 4px; padding: 1px 5px; }
+#blk-res { max-height: 240px; overflow: auto; margin-top: 6px; }
+.blk-add { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 12px; }
+.blk-add input { flex: 1; min-width: 180px; font: inherit; color: var(--text-primary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+#settings .foot { font-size: 11px; color: var(--text-secondary); margin-top: 14px; word-break: break-all; }
+@media (max-width: 520px) { #settings .f { grid-template-columns: 1fr; } #settings .s-hint { grid-column: 1; } }
+/* phones: a header that leaves room for the data */
+@media (max-width: 640px) {
+  main { padding: 0 12px 90px; }
+  header { position: static; padding: 12px 0 10px; gap: 8px; }
+  .logo, header h1, .ver { order: -3; }
+  header h1 { font-size: 18px; }
+  #filters-btn { display: inline-flex; order: -2; margin-left: auto; }
+  #open-settings { order: -2; }
+  #open-settings .lbl { display: none; }
+  #tabs, #periods { width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+  #tabs::-webkit-scrollbar, #periods::-webkit-scrollbar { display: none; }
+  #tabs button, #periods button { flex: none; }
+  header > .spacer { display: none; }
+  #filters { display: none; }
+  header.show-filters #filters { display: flex; gap: 8px; width: 100%; }
+  header.show-filters #filter { flex: 1; min-width: 0; }
+  header.show-filters #search { flex: 1; width: auto; min-width: 0; }
+  body[data-view="live"] #filters #filter { display: none; }
+  #range { width: 100%; } #range input { flex: 1; min-width: 0; }
+}
+/* phones: table rows become small cards; the headers become sort buttons */
+@media (max-width: 560px) {
+  table.sortable, table.sortable tbody, table.sortable thead { display: block; }
+  table.sortable thead tr { display: flex; flex-wrap: wrap; gap: 6px; padding-bottom: 10px; border-bottom: 1px solid var(--border); }
+  table.sortable th { border: 1px solid var(--border); border-radius: 999px; padding: 3px 9px; min-width: 0 !important;
+    font-size: 11px; white-space: nowrap; text-align: left !important; }
+  table.sortable th.nosort, table.sortable th.selc { border: 0; padding: 3px 2px; }
+  table.sortable tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 3px 14px; padding: 10px 0; border-bottom: 1px solid var(--border); }
+  table.sortable td { border: 0; padding: 0; text-align: left !important; white-space: nowrap; min-width: 0 !important; font-size: 13px; }
+  table.sortable td:first-child:not(.selc), table.sortable td.selc + td { flex: 1 1 calc(100% - 60px); white-space: normal; font-size: 14px; }
+  table.sortable td.selc { flex: none; width: auto; padding-top: 2px; }
+  table.sortable td[data-l]::before { content: attr(data-l) " "; color: var(--text-secondary); font-size: 11px; }
+  table.sortable td .cellbar { display: none; }
+  .fame-t table.sortable td:first-child { flex: none; }
+  .fame-t table.sortable td:nth-child(2) { flex: 1 1 70%; }
+  .card { padding: 14px 12px; }
+}
 .ver { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px;
   padding: 1px 7px; margin-left: -4px; align-self: center; font-variant-numeric: tabular-nums; }
 .ver:empty { display: none; }
@@ -87,6 +173,7 @@ h2 .sub { font-weight: 400; }
 .seg button { border: 0; background: none; color: var(--text-secondary); font: inherit; padding: 5px 11px;
   border-radius: 6px; cursor: pointer; }
 .seg button[aria-pressed="true"] { background: var(--text-primary); color: var(--surface-1); }
+.seg button:disabled { opacity: .4; cursor: default; }
 nav.seg button[aria-pressed="true"] { background: var(--up); color: #fff; }
 select, .btn, input[type=search], input[type=date], input[type=number] { font: inherit; color: var(--text-primary);
   background: var(--surface-1); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
@@ -122,6 +209,7 @@ select, .btn { cursor: pointer; }
 .legend .sq, .sq { display: inline-block; width: 10px; height: 10px; border-radius: 2px; vertical-align: -1px; margin-right: 6px; }
 .chart { position: relative; }
 .chart svg { display: block; width: 100%; overflow: visible; }
+.chart svg > :not(.hit) { pointer-events: none; }   /* fingers and the mouse always land on the layer that stays */
 .chart .hit.brushable { cursor: crosshair; }
 .chart .brush { fill: var(--up); opacity: .14; }
 .chart .zlabel { position: absolute; top: 4px; right: 12px; font-size: 12px; color: var(--text-secondary); background: var(--surface-1);
@@ -138,9 +226,17 @@ table.sortable th:not(.nosort):hover::after { opacity: .5; }
 table.sortable th.asc::after { content: "▲"; opacity: 1; }
 table.sortable th.desc::after { content: "▼"; opacity: 1; }
 .more-btn { margin-top: 10px; font-size: 12px; padding: 5px 10px; }
-.bars { list-style: none; margin: 0; padding: 0; }
-.bars li { display: grid; grid-template-columns: 170px 1fr 110px; align-items: center; gap: 10px; padding: 4px 0; }
+/* one grid per list, so the bars line up: names take what the longest needs (up to 55%), the bar what's left */
+.bars { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: fit-content(55%) minmax(48px, 1fr) auto; column-gap: 10px; align-items: center; }
+.bars li { display: contents; }
+.bars li > span { padding: 4px 0; }
+.bars li.empty { display: block; grid-column: 1 / -1; }
 .bars .name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* a name with badges or an ⓘ: only the name itself shortens, the badges and the ⓘ always stay visible */
+.bars .name:has(> .info) { display: flex; align-items: center; min-width: 0; text-overflow: clip; }
+.bars .name:has(> .info) > :is(a, .t) { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
+.bars .name:has(> .info) > :is(.badge, .info, .sub) { flex: none; }
+.bars .name:has(> .info) > .sub { margin-left: 4px; }
 .bars .bar { height: 10px; border-radius: 0 4px 4px 0; min-width: 2px; }
 .bars .num { text-align: right; font-variant-numeric: tabular-nums; color: var(--text-secondary); font-size: 12px; }
 .bars .num strong { color: var(--text-primary); font-weight: 600; }
@@ -155,7 +251,6 @@ tr.picked td { background: color-mix(in srgb, var(--up) 8%, transparent); }
 .grp-t th { white-space: normal; vertical-align: bottom; }
 .grp-t th, .grp-t td { padding-left: 6px; padding-right: 6px; }
 .grp-t th:first-child, .grp-t td:first-child { min-width: 90px; }
-@media (max-width: 560px) { .grp-t th:nth-child(3), .grp-t td:nth-child(3), .grp-t th:nth-child(5), .grp-t td:nth-child(5) { display: none; } }
 td .cellbar { display: inline-block; height: 8px; border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
 input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--up); vertical-align: middle; cursor: pointer; }
 .empty { color: var(--text-secondary); padding: 12px 0; }
@@ -206,7 +301,6 @@ a.lnk:hover, a.lnk:focus-visible { color: var(--up); text-decoration: underline;
 #drawer h1 { font-size: 18px; word-break: break-word; margin-right: 50px; }
 #drawer .card { margin-top: 12px; }
 #drawer .kicker { color: var(--text-secondary); font-size: 12px; margin-bottom: 2px; }
-#drawer .bars li { grid-template-columns: 150px 1fr 100px; }
 #drawer .banner.cover { border-style: solid; border-color: var(--up); color: var(--text-primary); line-height: 1.5; }
 .acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 
@@ -259,17 +353,21 @@ body.customizing [data-card].is-hidden { display: block; opacity: .45; }
   font: italic 600 10px/1 Georgia, serif; cursor: help; vertical-align: 1px; }
 .info:hover, .info:focus-visible, .info.on { border-color: var(--up); color: var(--up); }
 .tip.wide { white-space: normal; max-width: 330px; line-height: 1.45; }
+.tip .ii { display: grid; grid-template-columns: 18px 1fr; gap: 3px 6px; margin-top: 6px; }
+.tip .ii .k { text-align: center; }
+.tip .ii-note { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
+.tip .ii-full { margin-top: 6px; color: var(--text-secondary); font-size: 11px; }
 body.readonly .act-only { display: none !important; }
 [hidden] { display: none !important; }
 @media (max-width: 860px) { .tiles, .tiles.t3 { grid-template-columns: 1fr 1fr; } .grid2, .records { grid-template-columns: 1fr; }
-  .board > [data-card].half { grid-column: span 2; } .bars li, #drawer .bars li { grid-template-columns: 110px 1fr 90px; } #search { width: 140px; } }
+  .board > [data-card].half { grid-column: span 2; } .bars { grid-template-columns: fit-content(50%) minmax(40px, 1fr) auto; column-gap: 8px; } #search { width: 140px; } }
 @media (prefers-reduced-motion: reduce) { .live-dot { animation: none; } }
 </style>
 </head>
 <body>
 <main>
   <header>
-    <h1>qBittorrent stats</h1><span class="ver" id="ver" title="qbt-stats version"></span>
+    <img class="logo" src="/static/icon.svg" alt=""><h1>qBittorrent stats</h1><span class="ver" id="ver" title="qbt-stats version"></span>
     <nav class="seg" id="tabs" aria-label="Sections">
       <button data-t="overview">Overview</button><button data-t="live">Live</button><button data-t="map">Map</button>
       <button data-t="peers">Peers</button><button data-t="library">Library</button><button data-t="health">Health</button><button data-t="fame">Hall of Fame</button>
@@ -280,15 +378,21 @@ body.readonly .act-only { display: none !important; }
       <button data-p="year">365 days</button><button data-p="all">All</button><button data-p="custom">Custom</button>
     </div>
     <span id="range" hidden><input type="date" id="from" aria-label="From"> – <input type="date" id="to" aria-label="To (including)"></span>
-    <select id="filter" aria-label="Only torrents in a category, with a tag, or using a tracker"><option value="">All torrents</option></select>
-    <input type="search" id="search" placeholder="Search torrents" aria-label="Search torrents by name">
-    <select id="theme" aria-label="Color theme"><option value="auto">◐ Auto</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select>
-    <button class="btn" id="customize" aria-pressed="false">Customize</button>
+    <button class="btn ic-btn" id="filters-btn" aria-expanded="false" aria-controls="filters">Filter<span class="dot" hidden></span></button>
+    <div id="filters">
+      <select id="filter" aria-label="Only torrents in a category, with a tag, or using a tracker"><option value="">All torrents</option></select>
+      <input type="search" id="search" placeholder="Search torrents" aria-label="Search torrents by name">
+    </div>
+    <button class="btn ic-btn" id="open-settings" aria-label="Settings" title="Settings">⚙︎<span class="lbl">Settings</span></button>
+    <button class="btn primary" id="customize" aria-pressed="false" hidden>Done</button>
     <button class="btn" id="reset-layout" hidden>Reset layout</button>
     <div class="status" id="status"></div>
   </header>
   <div class="banner" id="cz-note" hidden><span>Drag cards to reorder them, or use ↑ ↓. <b>Hide</b> takes a card off the page (hidden cards stay dimmed while you customize). <b>Pin to Overview</b> puts a card from another tab at the top of Overview. Your layout is saved in this browser.</span></div>
   <div class="banner" id="filter-note" hidden></div>
+  <div class="banner" id="welcome" hidden><span>👋 <b>qbt-stats started recording <span id="welcome-ago"></span>.</b> Live speeds show right away. The charts,
+    map and peers fill in as torrents upload and download; records and the Hall of Fame need a few days.</span>
+    <button class="btn small" id="welcome-ok">Got it</button></div>
 
   <div id="pinned-wrap" hidden>
     <div id="pinned-head">Pinned</div>
@@ -307,7 +411,7 @@ body.readonly .act-only { display: none !important; }
     </section>
     <section class="card" data-card="ov-transfer" data-title="Transfer over time">
       <h2>Transfer over time</h2>
-      <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span><span><i style="background:var(--down)"></i>Downloaded</span><span class="hint2 zoom-hint" data-drag></span></div>
+      <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span><span><i style="background:var(--down)"></i>Downloaded</span><button class="btn small zoom-reset" hidden></button><span class="hint2 zoom-hint" data-drag></span></div>
       <div class="chart" id="transfer-chart"></div>
       <details><summary>Show as table</summary><div id="series-table"></div></details>
     </section>
@@ -319,7 +423,7 @@ body.readonly .act-only { display: none !important; }
         <div><div class="sub">Upload limit</div><div class="value" id="sp-lim">–</div><div class="sub" id="sp-lim-sub"></div>
           <button class="btn small act-only" data-glimit style="margin-top:6px">Change…</button></div>
       </div>
-      <div class="legend"><span><i style="background:var(--up)"></i>Average</span><span><i style="background:var(--aqua)"></i>Peak</span></div>
+      <div class="legend"><span><i style="background:var(--up)"></i>Average</span><span><i style="background:var(--aqua)"></i>Peak</span><button class="btn small zoom-reset" hidden></button></div>
       <div class="chart" id="speed-chart"></div>
     </section>
     <section class="card half" data-card="ov-records" data-title="Records">
@@ -515,20 +619,89 @@ body.readonly .act-only { display: none !important; }
 </div>
 <div id="toasts" aria-live="polite"></div>
 <dialog id="dlg"></dialog>
+<dialog id="settings" aria-labelledby="set-h">
+  <h2 id="set-h" tabindex="-1" autofocus style="outline:none">Settings</h2>
+  <h3>Display <span style="text-transform:none;letter-spacing:0;font-weight:400">· this browser</span></h3>
+  <div class="f"><label for="theme">Theme</label>
+    <select id="theme"><option value="auto">◐ Like the system</option><option value="light">☀ Light</option><option value="dark">☾ Dark</option></select></div>
+  <div class="f"><span class="lbl">Speeds in</span>
+    <div class="seg" id="units" role="group" aria-label="Speed unit"><button data-u="bytes">MB/s</button><button data-u="bits">Mbit/s</button></div>
+    <div class="s-hint">Internet plans are sold in Mbit/s; 1 MB/s = 8 Mbit/s.</div></div>
+  <div class="f"><label for="datefmt">Dates and times</label><select id="datefmt"></select></div>
+  <div class="f"><span class="lbl">Cards</span><div><button class="btn" id="open-customize">Rearrange or hide cards…</button></div></div>
+  <div id="srv-off" class="note" hidden>The service's own settings can only be changed on the computer qbt-stats runs on.</div>
+  <div id="srv" hidden>
+    <h3>qBittorrent</h3>
+    <div class="f"><label for="s-url">Web UI address</label><input type="url" id="s-url" spellcheck="false" autocomplete="off"></div>
+    <div class="f"><span class="lbl">Sign in</span>
+      <div class="logins" role="radiogroup" aria-label="How to sign in">
+        <label><input type="radio" name="s-login" value="none"> Not needed</label>
+        <label><input type="radio" name="s-login" value="key"> API key</label>
+        <label><input type="radio" name="s-login" value="user"> User name and password</label>
+      </div>
+      <div class="s-hint" id="s-login-hint"></div></div>
+    <div class="f" data-for="key"><label for="s-key">API key</label><input type="password" id="s-key" autocomplete="off" spellcheck="false"></div>
+    <div class="f" data-for="user"><label for="s-user">User name</label><input type="text" id="s-user" autocomplete="off" spellcheck="false"></div>
+    <div class="f" data-for="user"><label for="s-pass">Password</label><input type="password" id="s-pass" autocomplete="new-password"></div>
+    <div class="f"><span></span><div><button class="btn" id="s-test">Test connection</button> <span class="test-out" id="s-test-out" role="status"></span></div></div>
+    <h3>qbt-stats</h3>
+    <div class="f"><label for="s-port">Port</label><input type="number" id="s-port" min="1024" max="65535" style="max-width:120px"></div>
+    <label class="chk"><input type="checkbox" id="s-lan"><span>Other devices at home may open it<span class="sub">Phones and tablets on your Wi-Fi can look, but not pause, limit or remove torrents.</span></span></label>
+    <label class="chk s-sub"><input type="checkbox" id="s-remote"><span>…and change these settings<span class="sub">Including blocking. Anyone on your Wi-Fi could then change them. Only this computer can turn this on or off.</span></span></label>
+    <label class="chk"><input type="checkbox" id="s-notify"><span>Notifications<span class="sub">The Monday summary, and a warning when the download disk is almost full.</span></span></label>
+    <label class="chk"><input type="checkbox" id="s-alerts"><span>Tell me when something's wrong<span class="sub">When qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.</span></span></label>
+    <div class="note" id="s-fixed" hidden></div>
+    <div id="blk" hidden>
+      <h3>Blocking</h3>
+      <p class="note" style="margin-top:0">Blocked peers can't connect to you. This takes effect right away, without <i>Save</i>.
+        Every block costs some upload: the percentage is what it received of yours in the last 30 days.</p>
+      <div id="blk-list"></div>
+      <p class="note" id="blk-base" hidden></p>
+      <p class="note" id="blk-off" hidden></p>
+      <div class="blk-add">
+        <div class="seg" id="blk-kind" role="group" aria-label="What to block"><button data-k="country">Country</button><button data-k="isp">Provider</button><button data-k="vpn">VPNs</button><button data-k="ip">IP address</button></div>
+        <input type="search" id="blk-q" autocomplete="off" spellcheck="false" aria-label="Search">
+        <button class="btn" id="blk-ip-add" hidden>Block</button>
+      </div>
+      <div id="blk-res"></div>
+    </div>
+    <div class="foot" id="s-foot"></div>
+  </div>
+  <div class="row"><button class="btn" id="set-cancel">Close</button><button class="btn primary" id="set-save" hidden>Save and restart</button></div>
+</dialog>
 <div class="tip" id="tip"></div>
 
 <script>
 const $ = s => document.querySelector(s);
 const $$ = s => [...document.querySelectorAll(s)];
-// date language: the browser's, or ?lang=en-US in the address
-const LOCALE = (() => { try { const l = new URLSearchParams(location.search).get("lang"); return l ? [Intl.getCanonicalLocales(l)[0]] : []; } catch { return []; } })();
+// Dates and numbers: English like the rest of the page (24-hour clock, "3 Dec", "6,282") unless the settings pick
+// another format (kept per browser) or ?lang=en-US (or another language) is in the address.
+const DATE_FORMATS = { gb: "en-GB", gb12: "en-GB-u-hc-h12", us: "en-US", us24: "en-US-u-hc-h23", ch: "en-GB", chde: "de-CH", device: "" };
+const SWISS = new Set(["ch", "chde"]);   // numbers as 1'000'123.45
+const groupNum = (n, l, swiss) => swiss ? n.toLocaleString("en-US", { maximumFractionDigits: 20 }).replace(/,/g, "'") : n.toLocaleString(l);
+let DATE_FMT = "gb";
+try { DATE_FMT = localStorage.getItem("qbt-stats-datefmt") || "gb"; } catch {}
+if (!(DATE_FMT in DATE_FORMATS)) DATE_FMT = "gb";
+const pickLocale = f => { const l = DATE_FORMATS[f]; return l ? [l] : []; };   // [] = the device's own format
+let HOUR = "2-digit";   // "numeric" with a 12-hour clock: 3:04 PM, not 03:04 PM
+const setHour = () => { HOUR = new Intl.DateTimeFormat(LOCALE, { hour: "numeric" }).resolvedOptions().hour12 ? "numeric" : "2-digit"; };
+const LANG_PARAM = (() => { try { return new URLSearchParams(location.search).get("lang"); } catch { return null; } })();
+let LOCALE = (() => { try { const l = LANG_PARAM; return l ? [Intl.getCanonicalLocales(l)[0]] : pickLocale(DATE_FMT); } catch { return pickLocale(DATE_FMT); } })();
+setHour();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 function bytes(n) {
   n = n || 0; const u = ["B","KB","MB","GB","TB","PB"]; let i = 0;
   while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (i === 0 ? Math.round(n) : n.toFixed(Math.abs(n) < 10 ? 2 : Math.abs(n) < 100 ? 1 : 0)) + " " + u[i];
 }
-const speed = n => bytes(n) + "/s";
+let SPEED_BITS = false;
+try { SPEED_BITS = localStorage.getItem("qbt-stats-units") === "bits"; } catch {}
+function bits(n) {
+  n = (n || 0) * 8; const u = ["bit/s", "kbit/s", "Mbit/s", "Gbit/s", "Tbit/s"]; let i = 0;
+  while (Math.abs(n) >= 1000 && i < u.length - 1) { n /= 1000; i++; }
+  return (i === 0 ? Math.round(n) : n.toFixed(Math.abs(n) < 10 ? 2 : Math.abs(n) < 100 ? 1 : 0)) + " " + u[i];
+}
+const speed = n => SPEED_BITS ? bits(n) : bytes(n) + "/s";
 function dur(s) {
   s = s || 0; if (s < 60) return s ? "<1m" : "–";
   const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
@@ -537,14 +710,14 @@ function dur(s) {
 const ago = t => { const s = Date.now()/1000 - t; return s < 90 ? "just now" : s < 5400 ? Math.round(s/60)+" min ago" : s < 172800 ? Math.round(s/3600)+" h ago" : Math.round(s/86400)+" days ago"; };
 const flag = cc => cc && cc.length === 2 && cc !== "??" ? String.fromCodePoint(...[...cc.toUpperCase()].map(c => 0x1F1A5 + c.charCodeAt(0))) + " " : "";
 const pct = (v, t) => { const p = t ? v / t * 100 : 0; return p > 0 && p < 1 ? "<1%" : Math.round(p) + "%"; };
-const num = n => Math.round(n || 0).toLocaleString(LOCALE);
+const num = n => groupNum(Math.round(n || 0), LOCALE, SWISS.has(DATE_FMT) && !LANG_PARAM);
 const plural = (n, w) => `${num(n)} ${w}${n === 1 ? "" : "s"}`;
 const dateStr = t => new Date(t * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" });
-const dtStr = t => new Date(t * 1000).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const dtStr = t => new Date(t * 1000).toLocaleString(LOCALE, { day: "numeric", month: "short", hour: HOUR, minute: "2-digit" });
 // When a peak happened: the exact minute when recorded, else the hour it fell in (older data)
 function moment(exact, hour, withDay = true) {
   const day = withDay ? { weekday: "short", day: "numeric", month: "short" } : {};
-  const hm = { hour: "2-digit", minute: "2-digit" };
+  const hm = { hour: HOUR, minute: "2-digit" };
   if (exact) return new Date(exact * 1000).toLocaleString(LOCALE, { ...day, ...hm });
   if (!hour) return "";
   const a = new Date(hour * 1000), b = new Date((hour + 3600) * 1000);
@@ -640,8 +813,10 @@ function setFilter(f) { st.f = f; if (st.d) closeDrawer(); setHash(); load(); sc
 
 const RENDER = { overview: () => renderOverview(), live: () => renderLive(), map: () => renderMap(), peers: () => renderPeers(), library: () => renderLibrary(), health: () => renderHealth(), fame: () => renderFame() };
 const canAct = () => !data || data.can_act !== false;   // false when opened from another device at home
+const canConfigure = () => canAct() || !!(data && data.can_configure);   // settings: from other devices only if allowed
 function render() {
   const d = data, stale = d.now - d.last_ok > 300;
+  welcome(); filterDot();
   if (d.version) $("#ver").textContent = "v" + d.version.replace(/\.0$/, "");
   document.body.classList.toggle("readonly", !canAct());
   if (!canAct()) selected.clear();
@@ -686,7 +861,21 @@ function delta(sel, cur, prev, fmt) {
   else { const p = (cur - prev) / prev * 100, a = Math.abs(p); s = `<b>${p >= 0 ? "▲ +" : "▼ −"}${a < 10 ? a.toFixed(1) : num(a)}%</b>`; }
   el.innerHTML = `${s} vs ${prevLabel()} <span title="${esc(fmt(prev))} then">(${esc(fmt(prev))})</span>`;
 }
+// the period to go back to after zooming in (kept for this tab only)
+const PERIOD_NAMES = { day: "24 hours", week: "7 days", month: "30 days", year: "365 days", all: "everything" };
+let zoomBase = sessionStorage.getItem("qbt-stats-zoombase") || "";
+function rememberZoomBase() { if (st.p !== "custom") { zoomBase = st.p; try { sessionStorage.setItem("qbt-stats-zoombase", zoomBase); } catch {} } }
+function resetZoom() {
+  if (st.p !== "custom") return false;
+  st.p = zoomBase || "week"; st.from = st.to = ""; setHash(); load(); return true;
+}
+function showZoomReset() {
+  const on = st.p === "custom";
+  $$(".zoom-reset").forEach(b => { b.hidden = !on; b.textContent = "↺ Back to " + (PERIOD_NAMES[zoomBase] || "7 days"); });
+  $$(".zoom-reset + .hint2").forEach(h => h.hidden = on);
+}
 function brushTo(a, b, hourly) {
+  rememberZoomBase();
   st.p = "custom"; st.from = String(bucketTs(a)); st.to = String(bucketTs(b) + (hourly ? 3600 : 86400));
   setHash(); load();
 }
@@ -695,30 +884,100 @@ function brushTo(a, b, hourly) {
 let zoomRange = null, zoomTimer = 0, ovDraw = null;
 const MIN_ZOOM = 6 * 3600;
 function rangeText(a, b) {
-  const o = b - a <= 2 * 86400 ? { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric" };
+  const o = b - a <= 2 * 86400 ? { weekday: "short", day: "numeric", month: "short", hour: HOUR, minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric" };
   return new Date(a * 1000).toLocaleString(LOCALE, o) + " – " + new Date(b * 1000).toLocaleString(LOCALE, o);
 }
 function zoomOverview(f, frac) {
   if (!data) return;
-  const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, data.start), cur = zoomRange || { a: data.start, b: Math.min(now, data.end) };
+  const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, now - MIN_ZOOM), cur = zoomRange || { a: Math.max(data.start, since), b: Math.min(now, data.end) };
   const span = cur.b - cur.a, ns = Math.max(MIN_ZOOM, Math.min(now - since, span * f));
   if (Math.abs(ns - span) < 1) return;
   let a = cur.a + (span - ns) * frac, b = a + ns;
   if (b > now) { a -= b - now; b = now; }
   if (a < since) { b = Math.min(now, b + since - a); a = since; }
+  if (!zoomRange) preloadDays(since, now);
   zoomRange = { a, b };
-  if (ovDraw) {
-    const crop = list => { const c = list.filter(s => { const t = bucketTs(s.b); return t + (data.hourly ? 3600 : 86400) > a && t < b; }); return c.length >= 2 ? c : list; };
-    ovDraw(crop(data.series), crop(data.speed.series));
-    $$("#transfer-chart, #speed-chart").forEach(el => el.insertAdjacentHTML("beforeend", `<div class="zlabel">${esc(rangeText(a, b))}</div>`));
-  }
+  previewZoom();
   clearTimeout(zoomTimer);
-  zoomTimer = setTimeout(() => {
-    const z = zoomRange; zoomRange = null;
-    if (z.a <= since + 3600 && z.b >= now - 120) { st.p = "all"; st.from = st.to = ""; }
-    else { st.p = "custom"; st.from = String(Math.floor(z.a / 3600) * 3600); st.to = String(Math.min(now, Math.ceil(z.b / 3600) * 3600)); }
-    setHash(); load();
-  }, 450);
+  if (!pinchActive) zoomTimer = setTimeout(() => applyZoom(false), 450);   // the wheel: load the page once it rests
+}
+zoomOverview.end = () => { clearTimeout(zoomTimer); if (zoomRange) applyZoom(false); };
+
+// While zooming, the charts are drawn from chart buckets already fetched (zoomCache), and /api/series (a few KB)
+// fetches a window three times as wide in the background, so zooming out has data before it's needed. The whole
+// page loads only once the fingers lift or the wheel rests.
+const zoomCache = { hour: new Map(), day: new Map() };
+let zoomCacheFilter = null, zoomFetching = false;
+const pad2 = n => String(n).padStart(2, "0");
+function bucketKeys(a, b, hourly) {
+  const out = [], d = new Date(a * 1000);
+  hourly ? d.setMinutes(0, 0, 0) : d.setHours(0, 0, 0, 0);
+  while (d.getTime() / 1000 <= b && out.length < 5000) {
+    out.push(isoDay(d.getTime() / 1000) + (hourly ? ` ${pad2(d.getHours())}:00` : ""));
+    hourly ? d.setHours(d.getHours() + 1) : d.setDate(d.getDate() + 1);
+  }
+  return out;
+}
+function cacheCharts(hourly, series, speedSeries) {
+  if (zoomCacheFilter !== st.f) { zoomCache.hour.clear(); zoomCache.day.clear(); zoomCacheFilter = st.f; }
+  const m = zoomCache[hourly ? "hour" : "day"];
+  series.forEach(x => m.set(x.b, { ...m.get(x.b), up: x.up, down: x.down }));
+  speedSeries.forEach(x => m.set(x.b, { ...m.get(x.b), avg: x.avg, peak: x.peak }));
+}
+function previewZoom() {
+  if (!ovDraw || !zoomRange || !data) return;
+  const { a, b } = zoomRange;
+  let hourly = b - a <= 2.1 * 86400, keys = bucketKeys(a, b, hourly);
+  if (hourly && !keys.some(k => zoomCache.hour.has(k))) { hourly = false; keys = bucketKeys(a, b, false); }   // hours not here yet
+  const m = zoomCache[hourly ? "hour" : "day"], v = (k, f) => (m.get(k) || {})[f] || 0;
+  ovDraw(keys.map(k => ({ b: k, up: v(k, "up"), down: v(k, "down") })), keys.map(k => ({ b: k, avg: v(k, "avg"), peak: v(k, "peak") })), hourly);
+  $$("#transfer-chart, #speed-chart").forEach(el => el.insertAdjacentHTML("beforeend", `<div class="zlabel">${esc(rangeText(a, b))}</div>`));
+  fetchAhead(a, b);
+}
+// at the start of a zoom: every recorded day, in one request, so zooming out never waits
+let daysLoaded = "";
+async function preloadDays(since, now) {
+  const key = (st.f || "") + "|" + Math.floor(now / 3600);
+  if (daysLoaded === key) return;
+  daysLoaded = key;
+  try {
+    const q = new URLSearchParams({ from: since, to: now, gran: "day" });
+    if (st.f) q.set("f", st.f);
+    const r = await fetch("/api/series?" + q); if (!r.ok) throw 0;
+    const j = await r.json();
+    cacheCharts(false, j.series, j.speed);
+  } catch { daysLoaded = ""; }
+  if (zoomRange) previewZoom();
+}
+async function fetchAhead(a, b) {
+  if (zoomFetching) return;
+  const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, now - MIN_ZOOM), span = b - a;
+  const hourly = span <= 2.1 * 86400, w = hourly ? Math.min(3 * span, 6 * 86400) : 3 * span;
+  let f = Math.max(since, (a + b) / 2 - w / 2), t = Math.min(now, f + w); f = Math.max(since, t - w);
+  const m = zoomCache[hourly ? "hour" : "day"];
+  if (bucketKeys(f, t, hourly).every(k => m.has(k))) return;   // already here
+  zoomFetching = true;
+  try {
+    const q = new URLSearchParams({ from: Math.floor(f), to: Math.ceil(t), gran: hourly ? "hour" : "day" });
+    if (st.f) q.set("f", st.f);
+    const r = await fetch("/api/series?" + q); if (!r.ok) throw 0;
+    const j = await r.json();
+    cacheCharts(j.hourly, j.series, j.speed);
+  } catch {} finally { zoomFetching = false; }
+  if (zoomRange) previewZoom();
+}
+// load the range; `still` = the fingers are still pinching, so keep zooming from where they are
+function applyZoom(still) {
+  const z = zoomRange; if (!z || !data) return;
+  if (!still) zoomRange = null;
+  setRange(z);
+}
+function setRange(z) {
+  const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, now - MIN_ZOOM);
+  rememberZoomBase();
+  if (z.a <= since + 3600 && z.b >= now - 120) { st.p = "all"; st.from = st.to = ""; }
+  else { st.p = "custom"; st.from = String(Math.floor(z.a / 3600) * 3600); st.to = String(Math.min(now, Math.ceil(z.b / 3600) * 3600)); }
+  setHash(); load();
 }
 
 // =========================================================== OVERVIEW
@@ -733,13 +992,15 @@ function renderOverview() {
   delta("#t-down-d", t.down, P && P.down, bytes);
   $("#t-ratio-d").textContent = P && P.down ? `${(P.up / P.down).toFixed(2)} in ${prevLabel()}` : "";
   delta("#t-n-d", t.n, P && P.n, num);
-  ovDraw = (series, spSeries) => {
+  ovDraw = (series, spSeries, hourly = d.hourly) => {
     lineChart($("#transfer-chart"), series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, { k: "down", c: "var(--down)", n: "Downloaded" }],
-      { hourly: d.hourly, fmt: bytes, area: true, brush: brushTo, zoom: zoomOverview });
+      { hourly, fmt: bytes, area: true, bars: series.length <= 120, brush: brushTo, zoom: zoomOverview });
     lineChart($("#speed-chart"), spSeries, [{ k: "avg", c: "var(--up)", n: "Average" }, { k: "peak", c: "var(--aqua)", n: "Peak" }],
-      { hourly: d.hourly, fmt: speed, height: 170, brush: brushTo, zoom: zoomOverview });
+      { hourly, fmt: speed, height: 170, brush: brushTo, zoom: zoomOverview });
   };
-  if (!zoomRange) ovDraw(d.series, d.speed.series);
+  cacheCharts(d.hourly, d.series, d.speed.series);
+  if (zoomRange) previewZoom(); else ovDraw(d.series, d.speed.series);
+  showZoomReset();
   $("#series-table").innerHTML = table(["Time", "Uploaded", "Downloaded"], d.series.slice().reverse().map(s => [[label(s.b, d.hourly, true), s.b], B(s.up), B(s.down)]));
 
   const sp = d.speed;
@@ -755,7 +1016,7 @@ function renderOverview() {
   const when = (t, o) => new Date(t * 1000).toLocaleString(LOCALE, o);
   const tLink = x => x.hash ? `<a class="lnk" href="#" data-open="t:${esc(x.hash)}">${esc(x.name)}</a>` : esc(x.name);
   if (r.best_day) rec.push(["Best day", bytes(r.best_day.v), new Date(r.best_day.d + "T00:00").toLocaleDateString(LOCALE, { weekday: "short", day: "numeric", month: "short" })]);
-  if (r.best_hour) rec.push(["Best hour", bytes(r.best_hour.v), when(r.best_hour.hour, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })]);
+  if (r.best_hour) rec.push(["Best hour", bytes(r.best_hour.v), when(r.best_hour.hour, { day: "numeric", month: "short", hour: HOUR, minute: "2-digit" })]);
   if (r.best_week) rec.push(["Best week", bytes(r.best_week.v), "week of " + when(r.best_week.first, { day: "numeric", month: "short" })]);
   if (r.peak_speed) rec.push(["Fastest upload", speed(r.peak_speed.up_max), moment(r.peak_speed.up_max_at, r.peak_speed.hour)]);
   rec.push(["Upload streak", plural(r.streak_now, "day"), "longest: " + plural(r.streak_best, "day")]);
@@ -851,9 +1112,11 @@ function renderLive() {
 // The speed chart: the last 5 minutes up to a year. Older points come from /api/speed (every sample for up to
 // 15 minutes, then per minute or per hour), the newest from the 2-second polls above.
 let speedHist = null, speedReq = 0, liveZoomTimer = 0;
-const liveSpan = () => Math.max(60, Math.min(366 * 86400, +st.lw || 300));
-async function loadSpeedHist() {
-  const span = liveSpan(), id = ++speedReq;
+// how far back the chart can reach: to where the speed history begins (the recording start until it's loaded)
+const liveMax = () => { const f = speedHist && speedHist.first || data && data.since; return f ? Math.max(300, Date.now() / 1000 - f) : 366 * 86400; };
+const liveSpan = () => Math.max(60, Math.min(366 * 86400, liveMax(), +st.lw || 300));
+async function loadSpeedHist(ahead) {
+  const want = liveSpan(), span = ahead ? Math.min(366 * 86400, Math.round(want * 2.5)) : want, id = ++speedReq;
   try {
     const r = await fetch("/api/speed?span=" + span);
     if (!r.ok || id !== speedReq) return;
@@ -871,7 +1134,8 @@ function drawLiveChart() {
   const txt = spanText(w);
   $("#lv-span").textContent = "last " + txt.replace(/^1 /, "");
   pressed("#lv-spans", "w", String(w));
-  const h = speedHist && speedHist.span === w ? speedHist : null, step = h ? h.step : 2;
+  $$("#lv-spans button").forEach(b => { const off = +b.dataset.w > liveMax() * 1.02; b.disabled = off; b.title = off ? "Only " + spanText(liveMax()) + " recorded so far" : ""; });
+  const h = speedHist, step = h ? h.step : 2;   // while zooming: what's loaded (maybe a wider span), until the right one arrives
   const pts = (h ? h.points : []).filter(p => p.t + step > t0);
   const lastT = pts.length ? pts[pts.length - 1].t + Math.max(step, 2) : -1;
   liveHist.forEach(p => { if (p.t >= lastT && p.t > t0) pts.push(p); });
@@ -879,20 +1143,24 @@ function drawLiveChart() {
   const lab = (t, tip, ts) => {
     const d = new Date(t * 1000);
     if (!tip) return ts >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0 && ts >= 3600) ? d.toLocaleDateString(LOCALE, { day: "numeric", month: "short" })
-      : d.toLocaleTimeString(LOCALE, ts < 60 ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
-    const o = { hour: "2-digit", minute: "2-digit", ...(step < 60 ? { second: "2-digit" } : {}), ...(long ? { weekday: "short", day: "numeric", month: "short" } : {}) };
-    return d.toLocaleString(LOCALE, o) + (step >= 60 ? "–" + new Date((t + step) * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }) : "");
+      : d.toLocaleTimeString(LOCALE, ts < 60 ? { hour: HOUR, minute: "2-digit", second: "2-digit" } : { hour: HOUR, minute: "2-digit" });
+    const o = { hour: HOUR, minute: "2-digit", ...(step < 60 ? { second: "2-digit" } : {}), ...(long ? { weekday: "short", day: "numeric", month: "short" } : {}) };
+    return d.toLocaleString(LOCALE, o) + (step >= 60 ? "–" + new Date((t + step) * 1000).toLocaleTimeString(LOCALE, { hour: HOUR, minute: "2-digit" }) : "");
   };
   lineChart($("#lv-chart"), pts, [{ k: "up", c: "var(--up)", n: step >= 60 ? "Upload (average)" : "Upload" }, { k: "down", c: "var(--down)", n: step >= 60 ? "Download (average)" : "Download" }],
     { fmt: speed, area: true, height: 200, labelFn: lab, time: { t0, t1, gap: Math.max(10, step * 2.5) }, zoom: zoomLive,
       tipExtra: p => p.up_max != null ? `<div class="sub" style="margin-top:4px">Fastest moment: ↑ ${speed(p.up_max)} · ↓ ${speed(p.down_max)}</div>` : "" });
 }
+let liveLoaded = 0;
 function setLiveSpan(w) {
   st.lw = String(Math.round(w)); setHash(); drawLiveChart();
-  clearTimeout(liveZoomTimer); liveZoomTimer = setTimeout(loadSpeedHist, 250);
+  clearTimeout(liveZoomTimer);
+  if (pinchActive) { if ((!speedHist || speedHist.span < liveSpan()) && Date.now() - liveLoaded > 250) { liveLoaded = Date.now(); loadSpeedHist(true); } }
+  else liveZoomTimer = setTimeout(loadSpeedHist, 250);
 }
 // the chart always ends now, so zooming only changes how far back it reaches
-const zoomLive = f => setLiveSpan(Math.max(60, Math.min(366 * 86400, liveSpan() * f)));
+const zoomLive = f => setLiveSpan(Math.max(60, Math.min(366 * 86400, liveMax(), liveSpan() * f)));
+zoomLive.end = () => { clearTimeout(liveZoomTimer); loadSpeedHist(); };
 
 // =========================================================== MAP
 const RAMP_LIGHT = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
@@ -1047,8 +1315,66 @@ function initMap(svg) {
 }
 
 // =========================================================== PEERS
-const iName = r => (r.key && r.key !== "?" ? `<a class="lnk" href="#" data-open="i:${esc(r.key)}">${esc(r.name)}</a>` : esc(r.name)) +
-  (r.extra === "vpn" ? '<span class="badge">VPN</span>' : r.extra === "dc" ? '<span class="badge">server</span>' : "");
+// Registered network names are long: "CDNEXT Datacamp Limited", "BANDWIDTH-AS Hydra Communications Ltd". The short
+// name drops the network's handle at the front and the legal form at the end; the ⓘ card shows the full name.
+const LEGAL_FORM = /[\s,]+(limited|ltd\.?|llc\.?|llp|inc\.?|incorporated|corp\.?|corporation|company|co\.?|s\.? ?a\.?s?|s\.?r\.?l\.?|gmbh|ag|b\.?v\.?|n\.?v\.?|ead|jsc|pty|pte\.?|pvt\.?|plc|s\.?p\.?a\.?|a\.?s\.?|a\.?d\.?|d\.?o\.?o\.?|ab|oy|kft|sal|sarl|s\.?a\.?l\.?|(s\.?a\.?p\.?i\.?\s+)?de\s+c\.?v\.?|\(pty\)|sdn\.?\s+bhd\.?)$/i;
+// "ITTX Telecoms", "GSL Networks": a short capitalized word before a generic one is part of the name
+const GENERIC_WORD = /^(tele\w*|net\w*|communications?|internet|broadband|services?|technolog\w*|global|online|data|cable|fibre|fiber|mobile|wireless|systems?|group|solutions?|hosting|cloud|digital|media|telecom\w*)$/i;
+function shortIsp(name) {
+  let n = (name || "").trim();
+  if (n.includes(" - ")) n = n.split(" - ").slice(1).join(" - ").trim() || n;   // "HANDLE - Name"
+  const m = n.match(/^(\S+)\s+(.+)$/);
+  if (m) {
+    const [, tok, rest] = m, first = rest.split(/\s+/)[0].replace(/[^\w-]/g, ""), t = tok.toLowerCase(), f = first.toLowerCase();
+    // a handle: repeats the name ("M247 M247 Europe", "ProtonVPN Proton"), or is a code ("BT-UK-AS", "AS15704"),
+    // or one long capitalized word in front of a normally written name ("CDNEXT Datacamp")
+    const handle = !tok.includes("&") && ((f.length >= 2 && t.startsWith(f)) || (f.length >= 3 && (t.includes(f) || f.startsWith(t))) ||
+      /^AS\d+$/i.test(tok) || (!/[a-z]/.test(tok) && (/[-_]/.test(tok) ||
+        (tok.length >= (/\d/.test(tok) ? 5 : 4) && /[a-z]/.test(rest) && !GENERIC_WORD.test(first)))));
+    if (handle && rest.length >= 2) n = rest;
+  }
+  for (let i = 0; i < 3; i++) { const x = n.replace(LEGAL_FORM, "").replace(/[\s,]+(pty)$/i, ""); if (x === n || x.length < 2) break; n = x; }
+  return n.replace(/[\s,.]+$/, "") || name;
+}
+const ispInfoBtn = key => key && key !== "?" ? `<button type="button" class="info" data-isp="${esc(key)}" aria-label="About this network">i</button>` : "";
+// several networks of one company share a short name ("Proton" three times): then the AS number tells them apart
+function markDupIsps(list) {
+  const n = {}; list.forEach(r => { const k = shortIsp(r.name); n[k] = (n[k] || 0) + 1; });
+  list.forEach(r => r.dup = n[shortIsp(r.name)] > 1);
+  return list;
+}
+const iName = r => (r.key && r.key !== "?" ? `<a class="lnk" href="#" data-open="i:${esc(r.key)}">${esc(shortIsp(r.name))}</a>` : `<span class="t">${esc(shortIsp(r.name))}</span>`) +
+  (r.dup && r.key && r.key !== "?" ? ` <span class="sub">AS${esc(r.key)}</span>` : "") +
+  (r.extra === "vpn" ? '<span class="badge">VPN</span>' : r.extra === "dc" ? '<span class="badge">server</span>' : "") + ispInfoBtn(r.key);
+
+// the ⓘ card: fetched once per network
+const ispInfos = {};
+function ispInfoHtml(asn) {
+  const j = ispInfos[asn];
+  if (!j) return "Loading…";
+  if (j.error) return "No details for this network.";
+  const row = (k, v) => `<span class="k">${k}</span><span>${v}</span>`, T = j.totals;
+  const size = j.ipv4 == null ? "" : j.ipv4 >= 1e6 ? `about ${(j.ipv4 / 1e6).toFixed(j.ipv4 >= 1e7 ? 0 : 1)} million` : num(j.ipv4);
+  const kindIcon = { vpn: "🛡", dc: "🖥", home: "🏠" }[j.kind] || "❔";
+  return `<b>${flag(j.cc)}${esc(shortIsp(j.name))} <span class="sub" style="font-weight:400">AS${esc(j.asn)}</span></b><div class="ii">` +
+    row(kindIcon, esc(j.kind_name)) +
+    (j.country ? row("📍", "Registered in " + flag(j.cc) + esc(j.country)) : "") +
+    (size ? row("🌐", `${size} IPv4 addresses` + (j.ipv6_ranges ? `, ${plural(j.ipv6_ranges, "IPv6 block")}` : "")) : "") +
+    (j.peer_countries.length ? row("👥", "Its peers were in " + j.peer_countries.map(c => flag(c.cc) + esc(c.name)).join(", ")) : "") +
+    (T.up || T.down ? row("↕", `You uploaded ${bytes(T.up)} to it` + (T.down ? `, downloaded ${bytes(T.down)}` : "") +
+      (j.torrents ? `, on ${plural(j.torrents, "torrent")}` : "") + (j.rank ? ` · #${num(j.rank)} of ${num(j.of)} networks` : "")) : "") +
+    (j.first_seen ? row("🕑", "First seen " + new Date(j.first_seen * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" })) : "") +
+    (j.blocked ? row("⛔", "Blocked in your settings") : "") +
+    `</div>` + (j.note ? `<div class="ii-note">${esc(j.note)}</div>` : "") +
+    (shortIsp(j.name) !== j.name ? `<div class="ii-full">Registered as “${esc(j.name)}”</div>` : "");
+}
+async function loadIspInfo(asn, b) {
+  if (ispInfos[asn]) return;
+  ispInfos[asn] = null;
+  try { const r = await fetch("/api/ispinfo?asn=" + encodeURIComponent(asn)); ispInfos[asn] = r.ok ? await r.json() : { error: 1 }; }
+  catch { ispInfos[asn] = { error: 1 }; }
+  if (b.isConnected && (b === infoOpen || b.matches(":hover"))) showInfo(b);
+}
 const UNKNOWN_INFO = "qBittorrent couldn't tell which app these peers use. Every BitTorrent app sends an ID when it connects, which normally names the app and its version. " +
   "These peers sent an ID qBittorrent doesn't recognize, or none at all: rare or very new apps, home-made builds, scripts and crawlers that scan torrents, " +
   "or apps that hide their name on purpose. Upload that couldn't be matched to one peer (because the peer left between two checks) is counted here too.";
@@ -1058,8 +1384,8 @@ const clientName = r => (r.key || r.name) === "Unknown" ? esc(r.name) + infoBtn(
   : esc(r.name) + (r.extra === "leech" ? '<span class="badge warn">leech</span>' : "");
 function renderPeers() {
   const D = data.dims, T = data.dim_totals, tot = (k, f) => (T[k] || {})[f] || 0;
-  bars("#i-up", D.isp.up, "up", tot("isp", "up"), "var(--up)", iName);
-  bars("#i-down", D.isp.down, "down", tot("isp", "down"), "var(--down)", iName);
+  bars("#i-up", markDupIsps(D.isp.up.filter(c => c.up > 0)), "up", tot("isp", "up"), "var(--up)", iName);
+  bars("#i-down", markDupIsps(D.isp.down.filter(c => c.down > 0)), "down", tot("isp", "down"), "var(--down)", iName);
   breakdown("#kind", D.kind.all, T.kind, true, undefined, "Connection type");
   breakdown("#clients", D.client.all, T.client, true, clientName, "Client");
   breakdown("#source", D.source.all, T.source, true, undefined, "Source");
@@ -1257,15 +1583,15 @@ function drawFame() {
 // =========================================================== DETAIL DRAWER (torrent, country, ISP)
 let drawerReq = 0;
 async function openDetail(id, refresh) {
-  const k = id[0], v = id.slice(2), url = { t: "/api/torrent?hash=", c: "/api/country?cc=", i: "/api/isp?asn=" }[k];
-  if (!url || !v) return;
+  const k = id[0], v = id.slice(2), url = detailUrl(id);
+  if (!url) return;
   st.d = id; setHash();
   const body = $("#dr-body"), dr = $("#drawer");
   if (dr.hidden) { dr.hidden = $("#scrim").hidden = false; document.body.style.overflow = "hidden"; $("#dr-close").focus(); }
   if (!refresh || !body.innerHTML) { body.innerHTML = `<div class="empty" style="padding-top:40px">Loading…</div>`; dr.scrollTop = 0; }
   const me = ++drawerReq;
   try {
-    const r = await fetch(url + encodeURIComponent(v) + "&" + rangeParams(false));
+    const r = await fetch(url + "&" + rangeParams(false));
     if (r.status === 404) throw new Error(k === "t" ? "This torrent isn't in qBittorrent any more." : "Nothing recorded for this yet.");
     if (!r.ok) throw new Error("Couldn't load the details (HTTP " + r.status + ").");
     const j = await r.json();
@@ -1275,6 +1601,65 @@ async function openDetail(id, refresh) {
     restoreSorts();
     if (refresh) dr.scrollTop = top;
   } catch (e) { if (me === drawerReq) body.innerHTML = `<div class="empty" style="padding-top:40px">${esc(e.message)}</div>`; }
+}
+function detailUrl(id) {
+  const base = { t: "/api/torrent?hash=", c: "/api/country?cc=", i: "/api/isp?asn=" }[id[0]], v = id.slice(2);
+  return base && v ? base + encodeURIComponent(v) : "";
+}
+
+// Wheel / pinch on a details chart: the same as on the overview. While zooming it's drawn from the buckets fetched
+// for this panel; the page (and with it the panel) loads the new range once the fingers lift or the wheel rests.
+let drZ = null;
+function drawerChart(j, lines) {
+  const el = $("#dr-chart");
+  if (!drZ || drZ.id !== st.d || drZ.f !== st.f) drZ = { id: st.d, f: st.f, hour: new Map(), day: new Map(), range: null, days: "" };
+  const m = drZ[j.hourly ? "hour" : "day"];
+  j.series.forEach(x => m.set(x.b, x));
+  drZ.view = { a: Math.max(j.start, data ? data.since : j.start), b: j.end };
+  drZ.draw = (series, hourly) => lineChart(el, series, lines, { hourly, fmt: bytes, area: true, height: 170, brush: brushTo, zoom: zoomDrawer });
+  if (drZ.range) previewDrawer(); else drZ.draw(j.series, j.hourly);
+}
+let drTimer = 0;
+function zoomDrawer(f, frac) {
+  if (!drZ || !data) return;
+  const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, now - MIN_ZOOM), cur = drZ.range || drZ.view;
+  const span = cur.b - cur.a, ns = Math.max(MIN_ZOOM, Math.min(now - since, span * f));
+  if (Math.abs(ns - span) < 1) return;
+  let a = cur.a + (span - ns) * frac, b = a + ns;
+  if (b > now) { a -= b - now; b = now; }
+  if (a < since) { b = Math.min(now, b + since - a); a = since; }
+  if (!drZ.range) drawerFetch(since, now, false, true);
+  drZ.range = { a, b };
+  previewDrawer();
+  clearTimeout(drTimer);
+  if (!pinchActive) drTimer = setTimeout(zoomDrawer.end, 450);
+}
+zoomDrawer.end = () => { clearTimeout(drTimer); if (drZ && drZ.range) { const z = drZ.range; drZ.range = null; setRange(z); } };
+function previewDrawer() {
+  const { a, b } = drZ.range;
+  let hourly = b - a <= 2.1 * 86400, keys = bucketKeys(a, b, hourly);
+  if (hourly && !keys.some(k => drZ.hour.has(k))) { hourly = false; keys = bucketKeys(a, b, false); }
+  const m = drZ[hourly ? "hour" : "day"], v = (k, f) => (m.get(k) || {})[f] || 0;
+  drZ.draw(keys.map(k => ({ b: k, up: v(k, "up"), down: v(k, "down") })), hourly);
+  $("#dr-chart").insertAdjacentHTML("beforeend", `<div class="zlabel">${esc(rangeText(a, b))}</div>`);
+  if (hourly || b - a <= 2.1 * 86400) {   // hours: fetch a window around the view
+    const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, now - MIN_ZOOM), w = Math.min(3 * (b - a), 6 * 86400);
+    let f = Math.max(since, (a + b) / 2 - w / 2), t = Math.min(now, f + w); f = Math.max(since, t - w);
+    if (!bucketKeys(f, t, true).every(k => drZ.hour.has(k))) drawerFetch(f, t, true);
+  }
+}
+async function drawerFetch(f, t, hourly, days) {
+  const z = drZ, key = days ? "days" : "fetching";
+  if (z[key]) return;
+  z[key] = true;
+  try {
+    const q = new URLSearchParams({ from: Math.floor(f), to: Math.ceil(t), gran: hourly ? "hour" : "day" });
+    if (st.f) q.set("f", st.f);
+    const r = await fetch(detailUrl(z.id) + "&" + q); if (!r.ok) throw 0;
+    const j = await r.json(), m = z[j.hourly ? "hour" : "day"];
+    j.series.forEach(x => m.set(x.b, x));
+  } catch { if (days) z.days = false; } finally { if (!days) z.fetching = false; }
+  if (z === drZ && z.range) previewDrawer();
 }
 function closeDrawer() {
   drawerReq++; st.d = ""; setHash(); hideTip();
@@ -1323,13 +1708,12 @@ function drawTorrent(j) {
     ${j.live_error ? `<p class="note">Couldn't get live details from qBittorrent: ${esc(j.live_error)}</p>` : ""}
 
     <p class="note">Added ${dateStr(t.added_on)}${P.save_path ? " · saved in " + esc(P.save_path) : ""}</p>`;
-  lineChart($("#dr-chart"), j.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])],
-    { hourly: j.hourly, fmt: bytes, area: true, height: 170, brush: brushTo });
+  drawerChart(j, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])]);
   const tu = j.country.reduce((a, r) => a + r.up, 0);
   bars("#dr-c", j.country, "up", tu, "var(--up)", cLink);
   coverage(j, tu, up, "countries, software and ISPs");
   bars("#dr-cl", j.client, "up", j.client.reduce((a, r) => a + r.up, 0), "var(--up)", clientName);
-  bars("#dr-isp", j.isp, "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
+  bars("#dr-isp", markDupIsps(j.isp), "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
   $("#dr-peers").innerHTML = peers.length ? table(["Peer", "Country", "Software", "Found via", "Upload to them", ...(anyDl ? ["Download"] : []), "They have"],
     peers.map(p => [[esc(p.ip), p.ip], [p.cc ? `<a class="lnk" href="#" data-open="c:${esc(p.cc)}">${flag(p.cc)}${esc(p.country || p.cc)}</a>` : "", p.country || ""], [esc(p.client) + (p.client === "Unknown" ? infoBtn(UNKNOWN_INFO) : ""), p.client || ""], [esc(p.source), p.source],
       [speed(p.up_speed), p.up_speed], ...(anyDl ? [[speed(p.dl_speed), p.dl_speed]] : []), [Math.round(p.progress * 100) + "%", p.progress]]), { limit: 15 })
@@ -1359,9 +1743,8 @@ function drawCountry(j) {
     <section class="card"><h2>Peer software</h2><div id="dr-cl"></div></section>
     <section class="card"><h2>How peers were found</h2><div id="dr-src"></div></section>
 `;
-  lineChart($("#dr-chart"), j.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])],
-    { hourly: j.hourly, fmt: bytes, area: true, height: 170, brush: brushTo });
-  bars("#dr-isp", j.isp, "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
+  drawerChart(j, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])]);
+  bars("#dr-isp", markDupIsps(j.isp), "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
   $("#dr-t").innerHTML = torrentList(j.torrents);
   const sum = rows => rows.reduce((a, r) => ({ up: a.up + r.up, down: a.down + r.down, conns: a.conns + r.conns }), { up: 0, down: 0, conns: 0 });
   breakdown("#dr-kind", j.kind, sum(j.kind), true, undefined, "Connection type");
@@ -1372,8 +1755,8 @@ function drawCountry(j) {
 function drawIsp(j) {
   const T = j.totals;
   $("#dr-body").innerHTML = `
-    <div class="kicker">ISP / network</div><h1>${esc(j.name)}<span class="badge">${esc(j.kind_name)}</span></h1>
-    <p class="sub" style="margin:6px 0 0">AS${esc(j.asn)}${j.as_cc ? " · registered in " + flag(j.as_cc.toLowerCase()) + esc(j.as_cc.toUpperCase()) : ""}${j.as_name && j.as_name !== j.name ? " · " + esc(j.as_name) : ""}</p>
+    <div class="kicker">ISP / network</div><h1>${esc(shortIsp(j.name))}<span class="badge">${esc(j.kind_name)}</span>${ispInfoBtn(j.asn)}</h1>
+    <p class="sub" style="margin:6px 0 0">AS${esc(j.asn)}${j.as_cc ? " · registered in " + flag(j.as_cc.toLowerCase()) + esc(j.as_cc.toUpperCase()) : ""}${j.as_name ? " · registered as " + esc(j.as_name) : ""}</p>
     <section class="card"><div class="mini-tiles">
       ${tile("Uploaded to them " + rangeWord(), bytes(T.up), pct(T.up, j.all.up) + " of all your upload")}
       ${T.down ? tile("Downloaded from", bytes(T.down), pct(T.down, j.all.down) + " of all downloads") : ""}
@@ -1384,8 +1767,7 @@ function drawIsp(j) {
     <section class="card"><h2>Countries</h2><ul class="bars" id="dr-c"></ul></section>
     <section class="card"><h2>Torrents they downloaded most</h2><div id="dr-t"></div></section>
 `;
-  lineChart($("#dr-chart"), j.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])],
-    { hourly: j.hourly, fmt: bytes, area: true, height: 170, brush: brushTo });
+  drawerChart(j, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])]);
   bars("#dr-c", j.countries, "up", j.countries.reduce((a, r) => a + r.up, 0), "var(--up)", cLink);
   coverage(j, j.countries.reduce((a, r) => a + r.up, 0), T.up, "countries and torrents");
   $("#dr-t").innerHTML = torrentList(j.torrents);
@@ -1556,7 +1938,7 @@ function czAction(btn) {
 }
 function setCustomizing(on) {
   document.body.classList.toggle("customizing", on);
-  $("#customize").textContent = on ? "Done" : "Customize";
+  $("#customize").hidden = !on;
   $("#customize").setAttribute("aria-pressed", on);
   $("#reset-layout").hidden = $("#cz-note").hidden = !on;
   applyLayout();
@@ -1569,11 +1951,13 @@ const B = v => [bytes(v), v || 0];
 const N = t => [nameCell(t), t.name];
 function table(head, rows, o = {}) {
   const lim = o.limit || 0, sel = canAct() && o.sel, off = sel ? 1 : 0;
-  const td = c => Array.isArray(c) ? `<td data-v="${esc(c[1])}">${c[0]}</td>` : `<td>${c}</td>`;
+  const labels = head.map(h => esc(h.replace(/<[^>]+>/g, "").trim()));
+  const td = (c, i) => { const l = i > 0 && labels[i] ? ` data-l="${labels[i]}"` : "";
+    return Array.isArray(c) ? `<td${l} data-v="${esc(c[1])}">${c[0]}</td>` : `<td${l}>${c}</td>`; };
   const pick = h => `<td class="selc"><input type="checkbox" class="pick" data-h="${esc(h)}"${selected.has(h) ? " checked" : ""} aria-label="Select"></td>`;
   return `<table class="sortable" data-limit="${lim}"><thead><tr>${sel ? `<th class="selc nosort"><input type="checkbox" class="pick-all" aria-label="Select all shown rows"></th>` : ""}` +
     head.map((h, i) => `<th tabindex="0" data-i="${i + off}" title="Sort by ${esc(h.replace(/<[^>]+>/g, "") || "name")}">${h}</th>`).join("") + `</tr></thead>` +
-    `<tbody>${rows.map((r, i) => `<tr data-o="${i}"${sel && selected.has(sel[i]) ? ' class="picked"' : ""}>${sel ? pick(sel[i]) : ""}${r.map(td).join("")}</tr>`).join("")}</tbody></table>` +
+    `<tbody>${rows.map((r, i) => `<tr data-o="${i}"${sel && selected.has(sel[i]) ? ' class="picked"' : ""}>${sel ? pick(sel[i]) : ""}${r.map((c, i) => td(c, i)).join("")}</tr>`).join("")}</tbody></table>` +
     (lim && rows.length > lim ? `<button class="btn more-btn">Show all ${num(rows.length)}</button>` : "");
 }
 const sorts = {}, expanded = new Set();   // remembered per table (by its container's id) across refreshes
@@ -1612,11 +1996,11 @@ function restoreSorts() {
 function bars(sel, list, f, total, color, labelFn, fmt = bytes) {
   const el = $(sel);
   list = list.filter(c => c[f] > 0).sort((a, b) => b[f] - a[f]);
-  if (!list.length) { el.innerHTML = `<li class="empty" style="display:block">No data yet.</li>`; return; }
+  if (!list.length) { el.innerHTML = `<li class="empty">No data yet.</li>`; return; }
   const max = list[0][f] || 1;
-  el.innerHTML = list.map(c => `<li title="${esc(c.name)}: ${fmt(c[f])}"><span class="name">${labelFn(c)}</span>
-    <span><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${color}"></div></span>
-    <span class="num"><strong>${fmt(c[f])}</strong> · ${pct(c[f], total)}</span></li>`).join("");
+  el.innerHTML = list.map(c => { const t = `${esc(c.name)}: ${fmt(c[f])}`; return `<li><span class="name" title="${t}">${labelFn(c)}</span>
+    <span title="${t}"><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${color}"></div></span>
+    <span class="num"><strong>${fmt(c[f])}</strong> · ${pct(c[f], total)}</span></li>`; }).join("");
 }
 function breakdown(sel, rows, t, showConns, nameFn = r => esc(r.name), first = "") {
   const el = $(sel); t = t || {};
@@ -1631,10 +2015,11 @@ function breakdown(sel, rows, t, showConns, nameFn = r => esc(r.name), first = "
 function label(b, hourly, long) {
   if (!b) return "";
   const d = new Date(b.replace(" ", "T") + (b.length === 10 ? "T00:00" : ""));
-  if (hourly) return long ? d.toLocaleString(LOCALE, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }) : d.toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" });
+  if (hourly) return long ? d.toLocaleString(LOCALE, { weekday: "short", day: "numeric", month: "short", hour: HOUR, minute: "2-digit" }) : d.toLocaleTimeString(LOCALE, { hour: HOUR, minute: "2-digit" });
   return d.toLocaleDateString(LOCALE, long ? { weekday: "short", month: "short", day: "numeric", year: "numeric" } : { month: "short", day: "numeric" });
 }
 function niceStep(span, fmt) {  // ~4 gridlines at round numbers of the unit the labels use
+  if (fmt === speed && SPEED_BITS) return niceStep(span * 8, num) / 8;   // round numbers of Mbit/s
   const base = fmt === num ? 1000 : 1024;
   const mag = Math.pow(base, Math.max(0, Math.floor(Math.log(span) / Math.log(base))));
   const raw = span / mag / 4, p10 = Math.pow(10, Math.floor(Math.log10(raw)));
@@ -1649,14 +2034,20 @@ function lineChart(el, series, lines, o) {
   attachZoom(el, o.zoom);
   if (!n) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
   const lab = o.labelFn || ((b, long) => label(b, o.hourly, long));
-  el.innerHTML = `<svg style="height:${H}px"></svg>`;
-  const svg = el.querySelector("svg"), W = el.clientWidth || 900, tm = o.time;
+  // A redraw keeps the <svg> and its transparent .hit layer and replaces only what's drawn behind it: a finger on
+  // the chart stays on an element that still exists, so a pinch goes on while the chart redraws.
+  let svg = el.querySelector(":scope > svg");
+  [...el.childNodes].forEach(c => c !== svg && c.remove());
+  if (!svg) { el.insertAdjacentHTML("afterbegin", "<svg></svg>"); svg = el.firstElementChild; }
+  svg.style.height = H + "px";
+  const W = el.clientWidth || 900, tm = o.time;
   const vals = series.flatMap(s => lines.map(l => s[l.k] || 0));
   let lo = 0, hi = Math.max(1, ...vals);
   if (o.minZero === false) { lo = Math.min(...vals); const pad = (hi - lo) * 0.2 || hi * 0.01; lo = Math.max(0, lo - pad); hi += pad; }
   const step = niceStep(hi - lo, o.fmt), base = Math.floor(lo / step) * step, top = Math.ceil(hi / step) * step;
   const xt = t => L + (t - tm.t0) / (tm.t1 - tm.t0 || 1) * (W - L - R);
-  const x = tm ? i => xt(series[i].t) : i => L + (n <= 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1));
+  const slot = (W - L - R) / n, bars = o.bars && !tm;
+  const x = tm ? i => xt(series[i].t) : bars ? i => L + (i + 0.5) * slot : i => L + (n <= 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1));
   const y = v => T + (H - T - Bm) * (1 - (v - base) / (top - base || 1));
   let g = "";
   for (let k = 0; base + k * step <= top * 1.0001 && k < 12; k++) { const v = base + k * step;
@@ -1667,39 +2058,57 @@ function lineChart(el, series, lines, o) {
     const ts = TIME_STEPS.find(v => (tm.t1 - tm.t0) / v <= k) || TIME_STEPS[TIME_STEPS.length - 1];
     for (let t = Math.ceil((tm.t0 + off) / ts) * ts - off; t <= tm.t1; t += ts) if (xt(t) > L + 15 && xt(t) < W - R - 15) tick(xt(t), lab(t, false, ts));
   }
-  else { const every = Math.ceil(n / 8); series.forEach((s, i) => { if (i % every === 0) tick(x(i), lab(s.b)); }); }
+  else { const every = Math.ceil(n / Math.max(2, Math.min(8, Math.floor((W - L - R) / 70)))); series.forEach((s, i) => { if (i % every === 0) tick(x(i), lab(s.b)); }); }
   const brk = i => tm && i > 0 && series[i].t - series[i - 1].t > tm.gap;   // computer asleep or qBittorrent closed
   const path = k => series.map((s, i) => (!i || brk(i) ? "M" : "L") + x(i).toFixed(1) + "," + y(s[k] || 0).toFixed(1)).join("");
   const runs = () => { const r = []; let a = 0; for (let i = 1; i <= n; i++) if (i === n || brk(i)) { r.push([a, i - 1]); a = i; } return r; };
-  lines.slice().reverse().forEach(l => {
+  if (bars) {   // side by side per bucket, a 2px gap between them, rounded tops on the baseline
+    const m = lines.length, gap = 2, bw = Math.max(1.5, Math.min(22, (slot * 0.78 - gap * (m - 1)) / m));
+    series.forEach((s, i) => lines.forEach((l, j) => {
+      const v = s[l.k] || 0; if (v <= 0) return;
+      const x0 = x(i) - (m * bw + (m - 1) * gap) / 2 + j * (bw + gap), y0 = y(v), yb = y(base), r = Math.min(4, bw / 2, (yb - y0));
+      g += `<path d="M${x0.toFixed(1)},${yb}V${(y0 + r).toFixed(1)}q0,${-r} ${r},${-r}h${(bw - 2 * r).toFixed(1)}q${r},0 ${r},${r}V${yb}Z" fill="${l.c}"/>`;
+    }));
+  }
+  if (!bars) lines.slice().reverse().forEach(l => {
     if (o.area) runs().forEach(([a, b]) => g += `<path d="${series.slice(a, b + 1).map((s, j) => (j ? "L" : "M") + x(a + j).toFixed(1) + "," + y(s[l.k] || 0).toFixed(1)).join("")}L${x(b)},${y(base)}L${x(a)},${y(base)}Z" fill="${l.c}" opacity=".10"/>`);
     g += `<path d="${path(l.k)}" fill="none" stroke="${l.c}" stroke-width="2" stroke-linejoin="round"/>`;
     if (n === 1) g += `<circle cx="${x(0)}" cy="${y(series[0][l.k] || 0)}" r="4" fill="${l.c}"/>`;
   });
   const brush = o.brush && n > 1;
   if (brush) g += `<rect class="brush" y="${T}" height="${H - T - Bm}" width="0" visibility="hidden"/>`;
-  g += `<line class="xh" y1="${T}" y2="${H - Bm}" stroke="var(--text-secondary)" stroke-dasharray="3 3" visibility="hidden"/>`;
-  lines.forEach((l, j) => g += `<circle class="dot${j}" r="4" fill="${l.c}" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`);
-  g += `<rect x="${L}" y="${T}" width="${W - L - R}" height="${H - T - Bm}" fill="transparent" class="hit${brush ? " brushable" : ""}"/>`;
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = g;
-  const hit = svg.querySelector(".hit"), xh = svg.querySelector(".xh"), dots = lines.map((_, j) => svg.querySelector(".dot" + j)), br = svg.querySelector(".brush");
+  if (bars) g = `<rect class="xh" y="${T}" height="${H - T - Bm}" width="${slot}" fill="var(--text-primary)" opacity=".06" visibility="hidden"/>` + g;
+  else g += `<line class="xh" y1="${T}" y2="${H - Bm}" stroke="var(--text-secondary)" stroke-dasharray="3 3" visibility="hidden"/>`;
+  if (!bars) lines.forEach((l, j) => g += `<circle class="dot${j}" r="4" fill="${l.c}" stroke="var(--surface-1)" stroke-width="2" visibility="hidden"/>`);
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  let hitEl = svg.querySelector(":scope > .hit");
+  [...svg.childNodes].forEach(c => c !== hitEl && c.remove());
+  if (!hitEl) { hitEl = document.createElementNS("http://www.w3.org/2000/svg", "rect"); svg.appendChild(hitEl); }
+  Object.entries({ x: L, y: T, width: W - L - R, height: H - T - Bm, fill: "transparent", class: "hit" + (brush ? " brushable" : "") })
+    .forEach(([k, v]) => hitEl.setAttribute(k, v));
+  hitEl.insertAdjacentHTML("beforebegin", g);
+  const hit = svg.querySelector(".hit"), xh = svg.querySelector(".xh"), dots = bars ? [] : lines.map((_, j) => svg.querySelector(".dot" + j)), br = svg.querySelector(".brush");
   const idx = e => { const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
     if (tm) { const t = tm.t0 + (px - L) / (W - L - R) * (tm.t1 - tm.t0); let i = 0, j = n - 1;
       while (j - i > 1) { const m = (i + j) >> 1; series[m].t < t ? i = m : j = m; }
       return Math.abs(series[i].t - t) <= Math.abs(series[j].t - t) ? i : j; }
+    if (bars) return Math.max(0, Math.min(n - 1, Math.floor((px - L) / slot)));
     return Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, n - 1))))); };
   let b0 = null;
   hit.onmousemove = e => {
     const i = idx(e), s = series[i];
-    xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
+    if (bars) xh.setAttribute("x", x(i) - slot / 2); else { xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); }
+    xh.setAttribute("visibility", "visible");
     dots.forEach((d, j) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(s[lines[j].k] || 0)); d.setAttribute("visibility", "visible"); });
-    if (b0 != null) { const a = Math.min(b0, i), c = Math.max(b0, i); br.setAttribute("x", x(a)); br.setAttribute("width", Math.max(2, x(c) - x(a))); br.setAttribute("visibility", "visible"); }
+    if (b0 != null) { const a = Math.min(b0, i), c = Math.max(b0, i), h = bars ? slot / 2 : 0;
+      br.setAttribute("x", x(a) - h); br.setAttribute("width", Math.max(2, x(c) - x(a) + 2 * h)); br.setAttribute("visibility", "visible"); }
     showTip(e, `<b>${lab(tm ? s.t : s.b, true)}</b>` + lines.map(l => `<div><i style="background:${l.c}"></i>${l.n}: ${o.fmt(s[l.k] || 0)}</div>`).join("") +
       (o.tipExtra ? o.tipExtra(s) : "") +
       (b0 != null ? `<div class="sub" style="margin-top:4px">Release to show ${esc(lab(series[Math.min(b0, i)].b, true))} – ${esc(lab(series[Math.max(b0, i)].b, true))}</div>` : ""));
   };
   hit.onmouseleave = () => { xh.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); hideTip();
     if (br) { b0 = null; br.setAttribute("visibility", "hidden"); } };
+  hit.onmousedown = hit.onmouseup = null;   // the layer is reused: drop the last chart's handlers
   if (brush) {
     hit.onmousedown = e => { if (e.button === 0) { e.preventDefault(); b0 = idx(e); } };
     hit.onmouseup = e => {
@@ -1714,7 +2123,7 @@ function lineChart(el, series, lines, o) {
 // Zoom with the mouse wheel (or a trackpad pinch, which browsers send as a wheel with ctrlKey) and with two fingers on
 // touch screens. zoom(factor, frac): factor > 1 = show more time, frac = where the pointer is (0 left, 1 right).
 // A wheel that arrives while the page is still scrolling scrolls on, so scrolling past a chart doesn't zoom it.
-let lastScroll = 0;
+let lastScroll = 0, pinchActive = false;
 addEventListener("scroll", () => lastScroll = performance.now(), { passive: true });
 function attachZoom(el, zoom) {
   el._zoom = zoom;   // listeners are added once per chart; each redraw only swaps the callback
@@ -1722,32 +2131,59 @@ function attachZoom(el, zoom) {
   el._zoomReady = true;
   const frac = cx => { const r = el.getBoundingClientRect(), L = 70, R = 12;
     return Math.max(0, Math.min(1, (cx - r.left - L) / Math.max(1, r.width - L - R))); };
+  // Touch screens send more moves than a chart can be redrawn for: the steps are multiplied up and drawn once a frame.
+  let acc = 1, accF = 0, raf = 0;
+  const flush = () => { if (raf) cancelAnimationFrame(raf); raf = 0; const a = acc; acc = 1; if (a !== 1 && el._zoom) el._zoom(a, accF); };
+  const step = (f, fr) => { acc *= f; accF = fr; if (!raf) raf = requestAnimationFrame(() => { raf = 0; flush(); }); };
   el.addEventListener("wheel", e => {
     if (!el._zoom || (!e.ctrlKey && (performance.now() - lastScroll < 400 || Math.abs(e.deltaX) > Math.abs(e.deltaY)))) return;
     e.preventDefault(); hideTip();
     const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
-    el._zoom(Math.exp(Math.max(-1, Math.min(1, dy * (e.ctrlKey ? 0.01 : 0.002)))), frac(e.clientX));
+    step(Math.exp(Math.max(-1, Math.min(1, dy * (e.ctrlKey ? 0.01 : 0.002)))), frac(e.clientX));
   }, { passive: false });
+  // Pinch: the chart is redrawn while the fingers move, which replaces the element they started on. Browsers keep
+  // sending the moves to that removed element, so they're followed on the whole page until the fingers lift.
   let pinch = null;
   const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
-  el.addEventListener("touchstart", e => { if (el._zoom && e.touches.length === 2) { e.preventDefault(); hideTip();
-    pinch = { d: dist(e.touches), f: frac((e.touches[0].clientX + e.touches[1].clientX) / 2) }; } }, { passive: false });
-  el.addEventListener("touchmove", e => { if (pinch && el._zoom && e.touches.length === 2) { e.preventDefault();
-    const d = dist(e.touches); el._zoom(pinch.d / d, pinch.f); pinch.d = d; } }, { passive: false });
-  el.addEventListener("touchend", e => { if (e.touches.length < 2) pinch = null; });
+  const move = e => {
+    if (!pinch || e.touches.length < 2) return;
+    e.preventDefault();
+    const d = dist(e.touches);
+    if (Math.abs(d - pinch.d) < 1) return;
+    step(pinch.d / d, pinch.f);
+    pinch.d = d;
+  };
+  const end = e => {
+    if (!pinch || e.touches.length >= 2) return;
+    flush(); pinch = null; pinchActive = false;
+    document.removeEventListener("touchmove", move); document.removeEventListener("touchend", end); document.removeEventListener("touchcancel", end);
+    el._zoom && el._zoom.end && el._zoom.end();
+  };
+  el.addEventListener("touchstart", e => {
+    if (!el._zoom || e.touches.length !== 2) return;
+    e.preventDefault(); hideTip();
+    pinch = { d: dist(e.touches), f: frac((e.touches[0].clientX + e.touches[1].clientX) / 2) }; pinchActive = true;
+    document.addEventListener("touchmove", move, { passive: false });
+    document.addEventListener("touchend", end); document.addEventListener("touchcancel", end);
+  }, { passive: false });
+  el.addEventListener("gesturestart", e => { if (el._zoom) e.preventDefault(); });   // Safari: don't zoom the page
 }
 
 // =========================================================== events
 function showTab() {
+  document.body.dataset.view = st.tab;
   pressed("#tabs", "t", st.tab);
+  $("#tabs [aria-pressed=true]")?.scrollIntoView({ block: "nearest", inline: "nearest" });
   $$(".board[data-tab]").forEach(el => el.hidden = el.dataset.tab !== st.tab);
   updatePinned();
   if (data) render();
   startLive();
 }
+document.addEventListener("click", e => { if (e.target.closest(".zoom-reset")) resetZoom(); });
 const onBtn = (sel, fn) => $(sel).onclick = e => { const b = e.target.closest("button"); if (b) { fn(b.dataset); setHash(); } };
 onBtn("#tabs", d => { st.tab = d.t; showTab(); });
 onBtn("#periods", d => {
+  if (d.p === "custom") rememberZoomBase();
   st.p = d.p;
   if (d.p === "custom") {
     if (!st.from || !st.to) { const now = Math.floor(Date.now() / 1000); st.from = String(dayStart(isoDay(now - 6 * 86400))); st.to = String(now); }
@@ -1773,9 +2209,9 @@ const onDates = () => {
 $("#from").onchange = onDates; $("#to").onchange = onDates;
 $("#filter").onchange = e => setFilter(e.target.value);
 let searchT = 0;
-$("#search").oninput = e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); setHash(); easterEgg(); if (data) render(); if (liveData) renderLive(); }, 180); };
+$("#search").oninput = e => { clearTimeout(searchT); searchT = setTimeout(() => { st.q = e.target.value.trim(); setHash(); easterEgg(); filterDot(); if (data) render(); if (liveData) renderLive(); }, 180); };
 $("#tr-problems").onchange = () => { renderHealth(); restoreSorts(); };
-$("#customize").onclick = () => setCustomizing(!document.body.classList.contains("customizing"));
+$("#customize").onclick = () => setCustomizing(false);
 $("#reset-layout").onclick = () => { if (confirm("Put every card back where it started, and show hidden cards again?")) { localStorage.removeItem(LKEY); location.reload(); } };
 $("#send-summary").onclick = async () => {
   $("#summary-out").textContent = "Sending…";
@@ -1789,6 +2225,7 @@ let infoOpen = null;
 const infoText = b => b.dataset.info || (b.dataset.infoRef === "unknown" ? UNKNOWN_INFO : "");
 function showInfo(b) {
   const r = b.getBoundingClientRect();
+  if (b.dataset.isp) { const a = b.dataset.isp; if (!(a in ispInfos)) loadIspInfo(a, b); return showTip({ clientX: r.right, clientY: r.bottom }, ispInfoHtml(a), true); }
   showTip({ clientX: r.right, clientY: r.bottom }, esc(infoText(b)), true);
 }
 document.addEventListener("mouseover", e => { const b = e.target.closest(".info"); if (b && !infoOpen) showInfo(b); });
@@ -1810,6 +2247,7 @@ document.addEventListener("click", e => {
   if (zm) {
     e.preventDefault();
     const [a, b] = zm.dataset.zoom.split("-");
+    rememberZoomBase();
     Object.assign(st, { p: "custom", from: a, to: b, tab: "overview" }); setHash(); showTab(); load(); scrollTo(0, 0);
     return;
   }
@@ -1846,7 +2284,8 @@ document.addEventListener("change", e => {
 });
 document.addEventListener("keydown", e => {
   if ((e.key === "Enter" || e.key === " ") && e.target.matches("table.sortable th:not(.nosort)")) { e.preventDefault(); onSort(e.target); }
-  if (e.key === "Escape" && !$("#dlg").open && !$("#drawer").hidden) closeDrawer();
+  if (e.key === "Escape" && !$("#dlg").open && !$("#settings").open && !$("#drawer").hidden) return closeDrawer();
+  if (e.key === "Escape" && !$("#dlg").open && !$("#settings").open && $("#drawer").hidden && !(e.target.closest && e.target.closest("input, select, textarea")) && resetZoom()) e.preventDefault();
 });
 addEventListener("hashchange", () => {
   const old = { ...st }; readHash();
@@ -1859,6 +2298,226 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) { st
 
 document.querySelectorAll(".zoom-hint").forEach(el => el.textContent = matchMedia("(pointer: coarse)").matches ? "Pinch to zoom"
   : el.dataset.drag != null ? "Scroll to zoom, drag to pick a range" : "Scroll to zoom");
+// ---- phone header: filter and search behind one button
+function filterDot() { $("#filters-btn .dot").hidden = !(st.f || st.q); }
+$("#filters-btn").onclick = () => {
+  const h = $("header"), on = !h.classList.contains("show-filters");
+  h.classList.toggle("show-filters", on); $("#filters-btn").setAttribute("aria-expanded", on);
+  if (on) $("#search").focus();
+};
+
+// ---- first day: say why so much is still empty
+function welcome() {
+  let seen = false; try { seen = !!localStorage.getItem("qbt-stats-welcomed"); } catch {}
+  const age = data ? data.now - data.since : 1e9;
+  $("#welcome").hidden = seen || age > 86400 || st.tab !== "overview";
+  if (!$("#welcome").hidden) $("#welcome-ago").textContent = age < 120 ? "just now" : age < 7200 ? Math.round(age / 60) + " minutes ago" : Math.round(age / 3600) + " hours ago";
+}
+$("#welcome-ok").onclick = () => { try { localStorage.setItem("qbt-stats-welcomed", "1"); } catch {} welcome(); };
+
+// ---- settings
+let srvSettings = null;
+const loginKind = () => (document.querySelector('[name="s-login"]:checked') || {}).value || "none";
+function showLoginFields() {
+  const k = loginKind(), S = srvSettings || {};
+  $$("#settings [data-for]").forEach(el => el.hidden = el.dataset.for !== k);
+  $("#s-key").placeholder = S.login === "key" ? "saved – leave empty to keep it" : "Options → Web UI → API key";
+  $("#s-pass").placeholder = S.login === "user" ? "saved – leave empty to keep it" : "";
+  $("#s-login-hint").textContent = k === "none" ? "For qBittorrent on this computer with “Bypass authentication for clients on localhost” on."
+    : k === "key" ? "qBittorrent 5.2 or newer. The key is kept in a file only you can read." : "Kept in a file only you can read.";
+  $("#s-test-out").textContent = "";
+}
+// "…and change these settings" only means something while other devices may open the page at all
+function remoteLan() { $("#s-remote").closest("label").hidden = !$("#s-lan").checked; }
+$("#s-lan").addEventListener("change", remoteLan);
+function settingsBody(withLogin) {
+  const b = { qbt_url: $("#s-url").value, port: +$("#s-port").value, lan: $("#s-lan").checked, notify: $("#s-notify").checked, alerts: $("#s-alerts").checked,
+    remote_settings: $("#s-lan").checked && $("#s-remote").checked };
+  const fixedLogin = ["QBT_API_KEY", "QBT_USER", "QBT_PASS"].some(k => (srvSettings.fixed || []).includes(k));
+  if (withLogin || !fixedLogin) Object.assign(b, { login: loginKind(), key: $("#s-key").value, user: $("#s-user").value, pass: $("#s-pass").value });
+  return b;
+}
+// each choice shows the current moment in its own format
+function fillDateFormats() {
+  const now = new Date(), o = { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" };
+  const opt = k => { const l = pickLocale(k), sample = now.toLocaleString(l, o) + " · " + groupNum(1000123.45, l, SWISS.has(k));
+    return `<option value="${k}">${esc(k === "device" ? "Like this device: " + sample : sample)}</option>`; };
+  $("#datefmt").innerHTML = `<optgroup label="English">${["gb", "gb12", "us", "us24"].map(opt).join("")}</optgroup>` +
+    `<optgroup label="Switzerland">${["ch", "chde"].map(opt).join("")}</optgroup>` + `<optgroup label="Other">${opt("device")}</optgroup>`;
+  $("#datefmt").value = DATE_FMT;
+}
+$("#datefmt").onchange = e => {
+  DATE_FMT = e.target.value; LOCALE = pickLocale(DATE_FMT); setHour();
+  try { localStorage.setItem("qbt-stats-datefmt", DATE_FMT); } catch {}
+  if (data) render(); if (liveData) { renderLive(); drawLiveChart(); } if (fame) drawFame(); if (st.d) openDetail(st.d, true);
+};
+async function openSettings() {
+  pressed("#units", "u", SPEED_BITS ? "bits" : "bytes");
+  fillDateFormats();
+  $("#srv").hidden = $("#set-save").hidden = true; $("#srv-off").hidden = canConfigure();
+  $("#settings").showModal();
+  if (!canConfigure()) return;
+  try {
+    const r = await fetch("/api/settings"); if (!r.ok) throw 0;
+    const S = srvSettings = await r.json(), fixed = new Set(S.fixed);
+    $("#s-url").value = S.qbt_url; $("#s-port").value = S.port; $("#s-user").value = S.user;
+    $("#s-key").value = $("#s-pass").value = "";
+    $("#s-lan").checked = S.lan; $("#s-notify").checked = S.notify; $("#s-alerts").checked = S.alerts; $("#s-remote").checked = S.remote_settings;
+    document.querySelector(`[name="s-login"][value="${S.login}"]`).checked = true;
+    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS" };
+    Object.entries(lock).forEach(([id, k]) => { $("#" + id).disabled = fixed.has(k); $("#" + id).title = fixed.has(k) ? "Set by the environment variable " + k : ""; });
+    if (!canAct()) ["s-lan", "s-remote"].forEach(id => { $("#" + id).disabled = true; $("#" + id).title = "Only on the computer qbt-stats runs on"; });
+    remoteLan();
+    const loginFixed = ["QBT_API_KEY", "QBT_USER", "QBT_PASS"].filter(k => fixed.has(k));
+    $$('#settings [name="s-login"], #s-key, #s-user, #s-pass').forEach(el => el.disabled = loginFixed.length > 0);
+    const shown = [...fixed].filter(k => k !== "QBT_STATS_DIR");
+    $("#s-fixed").hidden = !shown.length;
+    $("#s-fixed").textContent = shown.length ? `Greyed-out settings come from environment variables (${shown.join(", ")})${S.in_docker ? ", e.g. in your Docker Compose file" : ""}; change them there.` : "";
+    $("#s-foot").textContent = `qbt-stats ${S.version} · data: ${S.data_dir}`;
+    showLoginFields();
+    $("#srv").hidden = $("#set-save").hidden = false;
+    loadBlocks();
+  } catch { $("#srv-off").hidden = false; }
+}
+$("#open-settings").onclick = openSettings;
+
+// ---- blocking (inside the settings)
+let blk = null, blkKind = "country", blkSearchT = 0;
+const shareText = sh => sh > 0 ? (sh < 0.001 ? "<0.1%" : (sh * 100).toFixed(sh < 0.1 ? 1 : 0) + "%") + " of your upload" : "none of your upload";
+async function loadBlocks() {
+  try { const r = await fetch("/api/blocks"); if (!r.ok) throw 0; blk = await r.json(); } catch { $("#blk").hidden = true; return; }
+  $("#blk").hidden = false;
+  drawBlocks();
+  if (!blk.file_ok && blkKind !== "ip") setBlkKind("ip"); else setBlkKind(blkKind);
+}
+function drawBlocks() {
+  const B = blk, row = (kind, label, key, name, sub) => `<div class="r"><span class="kind">${label}</span><span class="n">${name}</span>` +
+    `<span class="sub">${sub}</span><button class="btn small" data-unblock="${kind}" data-key="${esc(key)}">Unblock</button></div>`;
+  const rows = [
+    ...B.countries.map(c => row("country", "Country", c.key, flag(c.key) + esc(c.name), shareText(c.share))),
+    ...B.providers.map(p => row("isp", "Provider", p.key, flag(p.cc) + esc(shortIsp(p.name)) + ` <span class="sub">AS${esc(p.key)}</span>`, shareText(p.share))),
+    ...(B.vpn ? [row("vpn", "VPNs", "vpn", "🛡 All known VPN services", shareText(B.vpn_share))] : []),
+    ...B.ips.map(ip => row("ip", "IP", ip, esc(ip), "")),
+  ];
+  // what your own blocklist blocks: shown, but changed in the list itself
+  const S = B.base_summary, own = (name, sub) => `<div class="r"><span class="kind" title="From your own blocklist ${esc(S.file)}">Your list</span><span class="n">${name}</span><span class="sub">${sub}</span></div>`;
+  if (S) rows.push(...S.groups.map(g => own((g.cc ? flag(g.cc) : "") + esc(g.name || "No description") + ` <span class="sub">${plural(g.ranges, "range")}</span>`, g.share != null ? shareText(g.share) : "")),
+    ...(S.more ? [own(`and ${num(S.more)} other ${S.more === 1 ? "entry" : "entries"} <span class="sub">in ${esc(S.file)}</span>`, "")] : []));
+  $("#blk-list").innerHTML = rows.length ? rows.join("") : `<div class="note">Nothing is blocked.</div>`;
+  $("#blk-base").hidden = !B.base;
+  const canTake = S && B.file_ok && S.groups.some(g => g.cc);
+  $("#blk-base").innerHTML = !B.base ? "" : S && !S.groups.length && S.taken
+    ? `All of your own blocklist (${esc(B.base)}) is managed here now. The file itself wasn't changed.`
+    : `“Your list” is the blocklist qBittorrent already used (${esc(B.base)}${S ? `, ${plural(S.ranges, "address range")}` : ""}). It stays in use next to the blocks made here` +
+      (S && S.taken ? `, without the ${plural(S.taken, "entry")} now managed here` : "") + `. ` +
+      (canTake ? `<b>Manage it here</b> turns its countries into blocks you can unblock one by one; the file itself isn't changed. ` : "Change it in the file itself, or turn it off in qBittorrent (Options → Connection → IP filtering). ") +
+      `Removing all blocks here gives qBittorrent back that list${S && S.taken ? " without the entries managed here" : ""}.` +
+      (canTake ? `<div style="margin-top:6px"><button class="btn small" id="blk-adopt">Manage it here</button></div>` : "");
+  $("#blk-off").hidden = B.file_ok;
+  $("#blk-off").textContent = B.file_ok ? "" : B.why_not + " Single IP addresses still work.";
+  $$('#blk-kind button').forEach(b => b.disabled = b.dataset.k !== "ip" && !B.file_ok);
+}
+function setBlkKind(k) {
+  blkKind = k; pressed("#blk-kind", "k", k);
+  const q = $("#blk-q"); q.value = ""; q.type = k === "ip" ? "text" : "search";
+  q.placeholder = k === "country" ? "Search countries…" : k === "isp" ? "Search providers, e.g. Hetzner or AS24940" : "IP address, e.g. 203.0.113.5";
+  $("#blk-ip-add").hidden = k !== "ip";
+  q.hidden = k === "vpn";
+  $("#blk-res").innerHTML = "";
+  if (k === "vpn") drawVpnChoice(); else if (k !== "ip") blockSearch();
+}
+// "VPNs": one switch for every known VPN service, with what it costs
+function drawVpnChoice() {
+  const B = blk;
+  $("#blk-res").innerHTML = `<div class="r"><span class="n">🛡 All known VPN services<span class="sub" style="display:block;white-space:normal">Peers recognized as a VPN on the dashboard: from a list of VPN addresses, and providers named like a VPN. Small or new VPN services aren't on it.</span></span>` +
+    `<span class="sub">${shareText(B.vpn_share)}</span>` + (B.vpn ? `<span class="sub">blocked</span>` : `<button class="btn small danger" data-block="vpn" data-key="vpn" data-name="all known VPN services" data-share="${B.vpn_share}">Block</button>`) + `</div>`;
+}
+// how a search result has met you: its upload share, or whether it ever connected at all
+const metText = x => x.share > 0 ? shareText(x.share) : x.seen ? "connected, no upload in 30 days" : "never connected";
+async function blockSearch() {
+  const k = blkKind, q = $("#blk-q").value.trim();
+  try {
+    const r = await fetch(`/api/blocks/search?kind=${k}&q=${encodeURIComponent(q)}`); if (!r.ok) throw 0;
+    const j = await r.json(); if (k !== blkKind || q !== $("#blk-q").value.trim()) return;   // a newer search is on its way
+    const have = new Set(k === "country" ? blk.countries.map(c => c.key) : blk.providers.map(p => p.key));
+    const inList = new Set(k === "country" && blk.base_summary ? blk.base_summary.groups.map(g => g.cc).filter(Boolean) : []);
+    $("#blk-res").innerHTML = (q ? "" : `<div class="note" style="margin:4px 0">${k === "country" ? "Countries" : "Providers"} that received the most of your upload:</div>`) +
+      (j.results.length ? j.results.map(x => `<div class="r"><span class="n">${flag(x.cc || x.key)}${esc(k === "isp" ? shortIsp(x.name) : x.name)}${k === "isp" ? ` <span class="sub">AS${esc(x.key)}</span>` : ""}</span>` +
+        `<span class="sub">${metText(x)}</span>` + (have.has(x.key) ? `<span class="sub">blocked</span>` : inList.has(x.key) ? `<span class="sub">blocked by your list</span>`
+          : `<button class="btn small danger" data-block="${k}" data-key="${esc(x.key)}" data-name="${esc(x.name)}" data-share="${x.share}">Block</button>`) + `</div>`).join("")
+        : `<div class="note">No match.</div>`);
+  } catch { $("#blk-res").innerHTML = `<div class="note">Couldn't search.</div>`; }
+}
+async function changeBlock(d, kind, key) {
+  try { blk = await post("/api/blocks", { do: d, kind, key }); drawBlocks(); if (blkKind === "vpn") drawVpnChoice(); else if (blkKind !== "ip") blockSearch(); else $("#blk-q").value = "";
+    toast(d === "add" ? "Blocked. qBittorrent applies it right away." : "Unblocked."); }
+  catch (e) { toast((d === "add" ? "Not blocked: " : "Not unblocked: ") + e.message, null, true); }
+}
+onBtn("#blk-kind", d => setBlkKind(d.k));
+$("#blk-q").oninput = () => { if (blkKind !== "ip") { clearTimeout(blkSearchT); blkSearchT = setTimeout(blockSearch, 200); } };
+$("#blk-q").onkeydown = e => { if (e.key === "Enter" && blkKind === "ip") { e.preventDefault(); $("#blk-ip-add").click(); } };
+$("#blk-ip-add").onclick = () => {
+  const ip = $("#blk-q").value.trim(); if (!ip) return;
+  if (confirm(`Block ${ip}? qBittorrent drops it now if it's connected, and won't let it connect again.`)) changeBlock("add", "ip", ip);
+};
+$("#settings").addEventListener("click", e => {
+  const b = e.target.closest("[data-block]"), u = e.target.closest("[data-unblock]");
+  if (b) {
+    const what = b.dataset.block === "country" ? "everyone in " + b.dataset.name : b.dataset.name;
+    if (b.dataset.block === "vpn") {
+      const sh = +b.dataset.share;
+      if (confirm(`Block all known VPN services?\n\n${sh > 0 ? `In the last 30 days ${shareText(sh).replace(" of your upload", "")} of your upload went to VPN users; you'd lose most of that. On public torrents many of the most active peers use a VPN.` : "None of your upload went to VPN users in the last 30 days."}\n\nSmall or new VPN services aren't recognized and still get through.`))
+        changeBlock("add", "vpn", "vpn");
+      return;
+    }
+    const sh = +b.dataset.share;
+    if (confirm(`Block ${what}?\n\n${sh > 0 ? `In the last 30 days ${shareText(sh).replace(" of your upload", "")} of your upload went there; you'd lose most of that.` : "None of your upload went there in the last 30 days."}\n\nThe country comes from where each network is registered, so peers using a VPN show up where the VPN is.`))
+      changeBlock("add", b.dataset.block, b.dataset.key);
+  }
+  if (u) changeBlock("remove", u.dataset.unblock, u.dataset.key);
+  if (e.target.closest("#blk-adopt")) adoptList();
+});
+async function adoptList() {
+  const names = blk.base_summary.groups.filter(g => g.cc).map(g => g.name).join(", ");
+  if (!confirm(`Manage ${names} here?\n\nThey become blocks you can unblock one by one. Their address ranges then come from qbt-stats' ISP database (updated weekly, by where each network is registered) instead of your list, so they may differ a little. Your list file isn't changed.`)) return;
+  try { blk = await post("/api/blocks", { do: "adopt" }); drawBlocks(); blockSearch(); toast("Done: " + names + " can now be unblocked here."); }
+  catch (e) { toast("Not changed: " + e.message, null, true); }
+}
+$("#set-cancel").onclick = () => $("#settings").close();
+$("#settings").addEventListener("change", e => { if (e.target.name === "s-login") showLoginFields(); });
+onBtn("#units", d => {
+  SPEED_BITS = d.u === "bits"; try { localStorage.setItem("qbt-stats-units", d.u); } catch {}
+  pressed("#units", "u", d.u); if (data) render(); if (liveData) renderLive();
+});
+$("#open-customize").onclick = () => { $("#settings").close(); setCustomizing(true); scrollTo({ top: 0, behavior: "smooth" }); };
+$("#s-test").onclick = async () => {
+  const out = $("#s-test-out"); out.className = "test-out"; out.textContent = "Checking…";
+  try {
+    const r = await post("/api/settings/test", settingsBody(true));
+    out.className = "test-out " + (r.result === "ok" ? "ok" : "bad");
+    out.textContent = r.result === "ok" ? `✓ Works (qBittorrent ${r.version})` : r.result === "login" ? "✕ qBittorrent wants a login, or refused this one."
+      : "✕ Nothing answers there. Is qBittorrent running, with its Web UI on?";
+  } catch (e) { out.className = "test-out bad"; out.textContent = "✕ " + e.message; }
+};
+$("#set-save").onclick = async () => {
+  const btn = $("#set-save"); btn.disabled = true;
+  try {
+    const r = await post("/api/settings", settingsBody(false));
+    $("#settings").close(); toast("Saved. qbt-stats is restarting…");
+    const origin = `${location.protocol}//${location.hostname}:${r.port}`;
+    for (let i = 0; i < 40; i++) {
+      await new Promise(ok => setTimeout(ok, 750));
+      try { await fetch(origin + "/api/version", { mode: "no-cors", cache: "no-store" }); location.href = origin + location.pathname + location.search + location.hash; return; } catch {}
+    }
+    toast("qbt-stats didn't come back. Check its log, or run the installer again.", null, true);
+  } catch (e) { toast("Not saved: " + e.message, null, true); }
+  finally { btn.disabled = false; }
+};
+
+// ---- touch: tooltips go away when you scroll or tap elsewhere
+addEventListener("scroll", hideTip, { passive: true });
+document.addEventListener("touchstart", e => { if (!e.target.closest(".chart, .info, #heatmap, svg")) hideTip(); }, { passive: true });
+
 applyTheme();
 easterEgg();
 initFame();

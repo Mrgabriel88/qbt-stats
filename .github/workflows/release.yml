@@ -34,6 +34,7 @@ jobs:
           mkdir -p "dist/$D"
           cp qbt_stats.py dashboard.html world.json install.py README.md LICENSE CHANGELOG.md \
              Dockerfile docker-compose.yml "dist/$D/"
+          cp -R static "dist/$D/"
           cp installers/* "dist/$D/"
           chmod +x "dist/$D/"*.command "dist/$D/install.py" "dist/$D/qbt_stats.py"
           cd dist

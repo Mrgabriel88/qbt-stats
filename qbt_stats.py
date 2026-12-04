@@ -10,7 +10,10 @@ qBittorrent's Web UI must be enabled. Settings via environment variables:
                  ~/.local/share/qbt-stats on Linux, %LOCALAPPDATA%\\qbt-stats on Windows)
   QBT_STATS_PORT (default 8899)   QBT_STATS_INTERVAL seconds (default 30)
   QBT_STATS_LAN=0      only answer this computer (default: devices on the home network may read)
-  QBT_STATS_NOTIFY=0   turn off the Monday summary and low-disk notifications
+  QBT_STATS_NOTIFY=0   turn off all notifications (Monday summary, low disk, problems)
+  QBT_STATS_ALERTS=0   no notifications when qBittorrent is unreachable or firewalled for a while
+  QBT_STATS_REMOTE_SETTINGS=1  devices on the home network may also change the settings and blocking
+                       (default: only this computer)
 All of these can also be kept in settings.json in the data folder; environment variables win.
 Mostly for Docker:
   QBT_STATS_PUBLIC_PORT  the port browsers use, if it differs from QBT_STATS_PORT (port mapping)
@@ -23,11 +26,10 @@ ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNe
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
-__version__ = "0.2.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+__version__ = "0.3.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
 STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
 
 import bisect
-import collections
 import gzip
 import http.cookiejar
 import ipaddress
@@ -36,6 +38,7 @@ import os
 import platform
 import re
 import shutil
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -62,6 +65,9 @@ def default_data_dir():
 DATA_DIR = Path(os.environ.get("QBT_STATS_DIR", default_data_dir()))
 
 
+ENV_FIXED = {k for k in os.environ if k.startswith("QBT_")}   # set outside settings.json: these win
+
+
 def load_settings():
     """settings.json in the data folder (written by install.py, readable only by you) fills in any setting
     that isn't set as an environment variable."""
@@ -82,9 +88,12 @@ PORT = int(os.environ.get("QBT_STATS_PORT", "8899"))
 INTERVAL = int(os.environ.get("QBT_STATS_INTERVAL", "30"))
 SPEED_EVERY = float(os.environ.get("QBT_STATS_SPEED_EVERY", "1.5"))   # one tiny request
 SPEED_MIN_DAYS = 35     # per-minute speed history; older speed comes from the hourly table
+RAW_KEEP = 3600         # every 1.5-second speed sample is kept this long (~2,400 rows, ~100 KB)
 PEERS_EVERY = float(os.environ.get("QBT_STATS_PEERS_EVERY", "10"))    # only changes since the last call
 NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
+ALERTS = os.environ.get("QBT_STATS_ALERTS", "1") != "0"     # notify when qBittorrent is unreachable or firewalled
 LAN = os.environ.get("QBT_STATS_LAN", "1") != "0"
+REMOTE_SETTINGS = LAN and os.environ.get("QBT_STATS_REMOTE_SETTINGS", "0") == "1"
 PUBLIC_PORT = int(os.environ.get("QBT_STATS_PUBLIC_PORT") or PORT)
 ACT_FROM = [ipaddress.ip_network(n.strip(), strict=False)
             for n in os.environ.get("QBT_STATS_ACT_FROM", "").split(",") if n.strip()]
@@ -117,6 +126,8 @@ CREATE TABLE IF NOT EXISTS speed_hour(hour INTEGER PRIMARY KEY, samples INTEGER 
 -- the same per minute, for zooming into the speed chart; kept for SPEED_MIN_DAYS days
 CREATE TABLE IF NOT EXISTS speed_min(minute INTEGER PRIMARY KEY, secs REAL DEFAULT 0, up_sum REAL DEFAULT 0,
   dl_sum REAL DEFAULT 0, up_max INTEGER DEFAULT 0, dl_max INTEGER DEFAULT 0);
+-- every speed sample (1.5 s apart) for the last RAW_KEEP seconds: the Live chart's short views, across restarts
+CREATE TABLE IF NOT EXISTS speed_raw(t INTEGER PRIMARY KEY, up REAL, dl REAL);
 CREATE TABLE IF NOT EXISTS disk_hour(hour INTEGER PRIMARY KEY, free INTEGER, total INTEGER, path TEXT);
 -- tracker announces seen per poll: working / failing / other (not contacted yet, updating, disabled)
 CREATE TABLE IF NOT EXISTS tracker_hour(hour INTEGER, host TEXT, working INTEGER DEFAULT 0, failing INTEGER DEFAULT 0,
@@ -521,7 +532,12 @@ class QBT:
 
 def _country_names():
     try:
-        return {c["cc"]: c["name"] for c in json.loads((HERE / "world.json").read_text())["countries"]}
+        # some codes have several shapes (Australia and its islands): the biggest one names the country
+        out, size = {}, {}
+        for c in json.loads((HERE / "world.json").read_text())["countries"]:
+            if len(c.get("d", "")) > size.get(c["cc"], -1):
+                out[c["cc"]], size[c["cc"]] = c["name"], len(c.get("d", ""))
+        return out
     except (OSError, ValueError, KeyError):
         return {}
 
@@ -539,7 +555,7 @@ class Sampler:
         self.lock = threading.Lock()
         self.speed, self.peers = {}, {}   # hour -> running totals
         self.minutes = {}                 # minute -> running totals (not yet written to the database)
-        self.recent = collections.deque(maxlen=int(900 / SPEED_EVERY) + 1)   # (time, up, down), last ~15 minutes
+        self.recent = []                  # (time, up, down) not yet written to the database
         self.rid, self.tor = 0, {}        # sync/maindata state: hash -> [connected seeds, connected leechers]
         self.next_peers = 0
 
@@ -571,6 +587,7 @@ class Sampler:
             m[3] = max(m[3], up)
             m[4] = max(m[4], dl)
             self.recent.append((now, up, dl))
+            del self.recent[:-int(RAW_KEEP / SPEED_EVERY)]   # the database is out of reach: don't grow forever
 
     def pending_minutes(self):
         with self.lock:
@@ -599,6 +616,9 @@ class Sampler:
             speed, self.speed = self.speed, {}
             peers, self.peers = self.peers, {}
             minutes, self.minutes = self.minutes, {}
+            raw, self.recent = self.recent, []
+        con.executemany("INSERT OR REPLACE INTO speed_raw VALUES(?,?,?)", raw)
+        con.execute("DELETE FROM speed_raw WHERE t < ?", (int(time.time()) - RAW_KEEP,))
         con.executemany(
             "INSERT INTO speed_min VALUES(?,?,?,?,?,?) ON CONFLICT(minute) DO UPDATE SET secs=secs+excluded.secs, "
             "up_sum=up_sum+excluded.up_sum, dl_sum=dl_sum+excluded.dl_sum, up_max=MAX(up_max, excluded.up_max), "
@@ -654,6 +674,8 @@ class Collector:
         self.next_disk = 0
         self.save_path = None
         self.torrent_hosts = {}  # hash -> tracker host (for the tracker poll)
+        self.problem = None      # (kind, since): "down" = qBittorrent unreachable, "firewalled"
+        self.alerted = None      # the problem we already sent a notification about
         con = db()
         migrate(con)
         now = str(int(time.time()))
@@ -771,6 +793,32 @@ class Collector:
                 notify("qBittorrent: disk almost full", f"{self.save_path}: {why}")
         con.close()
 
+    # -- alerts ----------------------------------------------------------------
+    ALERT_AFTER = {"down": 15 * 60, "offline": 15 * 60, "firewalled": 60 * 60}
+    ALERT_TEXT = {
+        "down": ("qBittorrent isn't reachable", "For {m} minutes now. Is qBittorrent running, with its Web UI on?"),
+        "offline": ("qBittorrent has no connection", "For {m} minutes now: no peers can reach you, nothing uploads."),
+        "firewalled": ("qBittorrent is firewalled", "For over an hour: other peers can't connect to you, so you "
+                       "upload much less. Check port forwarding or your VPN's port."),
+    }
+
+    def watch_problem(self, kind):
+        """Notify once when a problem lasts (see ALERT_AFTER), and once when it's over."""
+        now = time.time()
+        if kind is None:
+            if self.alerted and ALERTS:
+                notify("qBittorrent is fine again", "The problem from earlier is gone.")
+            self.problem = self.alerted = None
+            return
+        if not self.problem or self.problem[0] != kind:
+            self.problem = (kind, now)
+        since = now - self.problem[1]
+        if self.alerted != kind and since >= self.ALERT_AFTER[kind]:
+            self.alerted = kind
+            if ALERTS:
+                title, text = self.ALERT_TEXT[kind]
+                notify(title, text.format(m=round(since / 60)))
+
     # -- main tick -------------------------------------------------------------
     def tick(self):
         now = int(time.time())
@@ -782,6 +830,7 @@ class Collector:
             raise
         status = info.get("connection_status", "connected")
         self.credit_uptime(now, status if status in ("connected", "firewalled", "disconnected") else "connected")
+        self.watch_problem("firewalled" if status == "firewalled" else "offline" if status == "disconnected" else None)
         # qBittorrent restarted? its log ids start again from 0
         if self.session_up is not None and info.get("up_info_data", 0) < self.session_up:
             self.blk_id = -1
@@ -984,11 +1033,18 @@ class Collector:
         while True:
             self.ipinfo.refresh()
             try:
+                refresh_blocks(self.qbt)
+            except Exception as e:
+                log("block list not rebuilt:", e)
+            try:
                 self.tick()
                 STATE["qbt_error"] = None
             except Exception as e:  # qBittorrent closed, network hiccup, ...
                 STATE["qbt_error"] = str(e)
                 log("collect failed:", e)
+                if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, OSError)) \
+                        and not isinstance(e, PermissionError):
+                    self.watch_problem("down")
             try:
                 self.weekly_summary()
             except Exception as e:
@@ -1071,7 +1127,11 @@ class Range:
             self.start = since if self.period == "all" else now - PERIODS[self.period] * 86400
             self.end = now
         self.span = self.end - self.start
-        self.hourly = self.span <= 2.1 * 86400
+        # charts start where recording began: no empty days before it
+        self.shown = min(self.end, max(self.start, since - since % 3600))
+        self.hourly = self.end - self.shown <= 2.1 * 86400
+        if q.get("gran") in ("hour", "day"):   # zooming asks for its buckets (hours only for up to 8 days)
+            self.hourly = q["gran"] == "hour" and self.span <= 8 * 86400
         self.h0 = self.start - self.start % 3600          # first hour bucket
         self.d0 = self.start - self.start % 86400         # first day bucket
         self.fmt = "%Y-%m-%d %H:00" if self.hourly else "%Y-%m-%d"
@@ -1079,7 +1139,7 @@ class Range:
     def labels(self, fmt=None, hourly=None):
         fmt = fmt or self.fmt
         hourly = self.hourly if hourly is None else hourly
-        out, t = [], self.start
+        out, t = [], self.shown
         while t <= self.end:
             b = time.strftime(fmt, time.localtime(t))
             if not out or out[-1] != b:
@@ -1107,6 +1167,21 @@ def bucketed(con, r, sql_select, table, where, args, key_cols=("up", "down")):
         f"SELECT strftime('{r.fmt}', hour, 'unixepoch', 'localtime') b, {sql_select} FROM {table} "
         f"WHERE hour >= ? AND hour <= ?{where} GROUP BY b", [r.h0, r.end] + list(args))}
     return [{"b": b, **{k: (got[b][k] or 0) if b in got else 0 for k in key_cols}} for b in r.labels()]
+
+
+def chart_series(q):
+    """Only the two overview charts, for zooming: a few KB instead of the whole page's statistics.
+    gran=hour|day picks the buckets (hours only for up to 8 days)."""
+    con = db()
+    since = int(meta_get(con, "since", time.time()))
+    r = Range(q, since)
+    fsql, fargs = torrent_filter(q)
+    out = {"hourly": r.hourly, "start": r.start, "end": r.end,
+           "series": bucketed(con, r, "SUM(up) up, SUM(down) down", "torrent_hour", fsql, fargs),
+           "speed": bucketed(con, r, "SUM(up_sum) * 1.0 / SUM(samples) avg, MAX(up_max) peak", "speed_hour", "", [],
+                             ("avg", "peak"))}
+    con.close()
+    return out
 
 
 def stats(q):
@@ -1348,6 +1423,94 @@ def country_detail(q):
     return out
 
 
+# A sentence about some well-known networks, matched on their registered name. Only facts that are well known.
+ISP_NOTES = [
+    (r"space exploration|starlink", "SpaceX's Starlink: internet by satellite."),
+    (r"datacamp|cdn77", "Runs the CDN77 network and rents out servers, which many VPN services use."),
+    (r"\bm247\b", "A hosting company whose servers many VPN services rent."),
+    (r"packethub", "Runs servers for NordVPN, among others."),
+    (r"proton", "Proton AG, the Swiss company behind Proton VPN."),
+    (r"31173 services|mullvad", "Mullvad VPN."),
+    (r"hetzner", "A German hosting company; many seedboxes run there."),
+    (r"\bovh", "A French hosting company; many seedboxes run there."),
+    (r"leaseweb", "A Dutch hosting company."),
+    (r"amazon", "Amazon Web Services: rented cloud servers."),
+    (r"google fiber", "Google's fiber internet for homes in the US."),
+    (r"comcast", "Comcast (Xfinity), the largest home internet provider in the US."),
+    (r"deutsche telekom", "Germany's largest internet provider."),
+    (r"swisscom", "Switzerland's largest telecom company."),
+    (r"\binit7\b", "A Swiss fiber provider, known for symmetric connections up to 25 Gbit/s."),
+    (r"korea telecom|\bkt corp", "KT, South Korea's largest telecom company."),
+    (r"philippine long distance|\bpldt\b", "PLDT, the Philippines' largest telecom company."),
+    (r"t-mobile|vodafone|telefonica|movistar", "Also a mobile network: some of these peers may be on phones or mobile hotspots."),
+    (r"seedhost|whatbox|ultra\.cc|feral hosting|seedbox", "A seedbox provider: servers rented to run torrent clients."),
+]
+ISP_SIZES = {}   # asn -> (IPv4 addresses, IPv6 ranges), from the ISP database; cleared when it's rebuilt
+
+
+def isp_size(asn):
+    asn_db = DATA_DIR / "asn.db"
+    if not asn_db.exists():
+        return None
+    key = (asn, asn_db.stat().st_mtime)
+    if key not in ISP_SIZES:
+        c = sqlite3.connect(asn_db)
+        v4 = v6 = 0
+        for start, end in c.execute("SELECT start, end FROM ranges WHERE asn = ?", (asn,)):
+            a, b = ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
+            if a.ipv4_mapped:
+                v4 += int(b) - int(a) + 1
+            else:
+                v6 += 1
+        c.close()
+        ISP_SIZES[key] = (v4, v6)
+    return ISP_SIZES[key]
+
+
+def isp_info(q):
+    """The facts behind a provider's ⓘ: who it is, how big, where its peers are, what you exchanged with it."""
+    asn = q.get("asn", "")
+    if not asn.isdigit():
+        return None
+    out = {"asn": asn}
+    x = None
+    if (DATA_DIR / "asn.db").exists():   # connecting would create an empty file when it's not downloaded yet
+        try:
+            a = sqlite3.connect(DATA_DIR / "asn.db")
+            x = a.execute("SELECT name, cc FROM names WHERE asn = ?", (int(asn),)).fetchone()
+            a.close()
+        except sqlite3.Error:
+            pass
+    con = db()
+    lab = con.execute("SELECT name, extra FROM labels WHERE dim = 'isp' AND key = ?", (asn,)).fetchone()
+    raw = x[0] if x else lab[0] if lab else "AS" + asn
+    out.update(name=raw, cc=(x[1] if x else "??").lower(), kind=lab[1] if lab else None,
+               kind_name=KIND_NAMES.get(lab[1] if lab else "?", "Unknown"))
+    out["country"] = COUNTRY_NAMES.get(out["cc"], "")
+    try:
+        size = isp_size(int(asn))
+    except sqlite3.Error:
+        size = None
+    out["ipv4"], out["ipv6_ranges"] = size if size else (None, None)
+    t = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns, MIN(hour) first FROM dim_hour "
+                    "WHERE dim = 'isp' AND key = ?", (asn,)).fetchone()
+    out["totals"] = {k: t[k] or 0 for k in ("up", "down", "conns")}
+    out["first_seen"] = t["first"]
+    ups = [r[0] or 0 for r in con.execute("SELECT SUM(up) FROM dim_hour WHERE dim = 'isp' GROUP BY key")]
+    mine = out["totals"]["up"]
+    out["rank"] = 1 + sum(1 for u in ups if u > mine) if mine else None
+    out["of"] = sum(1 for u in ups if u > 0)
+    out["peer_countries"] = [{"cc": r[0], "name": COUNTRY_NAMES.get(r[0], r[0].upper())} for r in con.execute(
+        "SELECT cc FROM cd_day WHERE dim = 'isp' AND key = ? AND cc != '??' GROUP BY cc "
+        "ORDER BY SUM(up) + SUM(down) + SUM(conns) DESC LIMIT 3", (asn,))]
+    out["torrents"] = con.execute("SELECT COUNT(DISTINCT hash) FROM td_day WHERE dim = 'isp' AND key = ?",
+                                  (asn,)).fetchone()[0]
+    con.close()
+    out["note"] = next((n for pat, n in ISP_NOTES if re.search(pat, raw, re.I)), None)
+    out["blocked"] = int(asn) in read_blocks()["asns"]
+    return out
+
+
 def isp_detail(q):
     asn = q.get("asn", "")
     con = db()
@@ -1358,11 +1521,12 @@ def isp_detail(q):
            "kind_name": KIND_NAMES.get(lab[1] if lab else "?", "Unknown"), "hourly": r.hourly,
            "start": r.start, "end": r.end, "detail_since": int(meta.get("detail_since", r.now))}
     try:
-        a = sqlite3.connect(DATA_DIR / "asn.db")
-        x = a.execute("SELECT name, cc FROM names WHERE asn = ?", (int(asn),)).fetchone()
-        a.close()
-        if x:
-            out["as_name"], out["as_cc"] = x
+        if (DATA_DIR / "asn.db").exists():   # connecting would create an empty file
+            a = sqlite3.connect(DATA_DIR / "asn.db")
+            x = a.execute("SELECT name, cc FROM names WHERE asn = ?", (int(asn),)).fetchone()
+            a.close()
+            if x:
+                out["as_name"], out["as_cc"] = x
     except (ValueError, sqlite3.Error):
         pass
     x = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE dim = 'isp' AND key = ? "
@@ -1395,21 +1559,575 @@ def live(qbt):
                           "ratio": t.get("ratio", 0)} for t in act]}
 
 
+# ---------------------------------------------------------------- settings page (this computer only)
+SETTINGS_FILE = DATA_DIR / "settings.json"
+LOGIN_KEYS = ("QBT_API_KEY", "QBT_USER", "QBT_PASS")
+RESTART = threading.Event()
+
+
+def read_settings_file():
+    try:
+        return json.loads(SETTINGS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def current_settings():
+    """What the settings page shows. Secrets are never sent back: only whether one is saved."""
+    g = os.environ.get
+    return {"qbt_url": QBT_URL, "login": "key" if g("QBT_API_KEY") else "user" if g("QBT_USER") else "none",
+            "user": g("QBT_USER", ""), "port": PORT, "lan": LAN, "notify": NOTIFY, "alerts": ALERTS,
+            "remote_settings": REMOTE_SETTINGS,
+            "fixed": sorted(ENV_FIXED), "data_dir": str(DATA_DIR), "in_docker": Path("/.dockerenv").exists(),
+            "version": __version__}
+
+
+def probe_qbt(url, login):
+    """Try a qBittorrent address and login: {"result": "ok" | "login" | "down", "version"}."""
+    base = url.rstrip("/") + "/api/v2/"
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    opener.addheaders = [("User-Agent", f"qbt-stats/{__version__}")]
+    if login.get("QBT_API_KEY"):
+        opener.addheaders.append(("Authorization", f"Bearer {login['QBT_API_KEY']}"))
+    try:
+        if login.get("QBT_USER"):
+            data = urllib.parse.urlencode({"username": login["QBT_USER"], "password": login.get("QBT_PASS", "")})
+            r = opener.open(urllib.request.Request(base + "auth/login", data=data.encode(), headers={"Referer": url}),
+                            timeout=5)
+            if r.status != 204 and r.read().strip() != b"Ok.":
+                return {"result": "login"}
+        return {"result": "ok", "version": opener.open(base + "app/version", timeout=5).read().decode()[:40]}
+    except urllib.error.HTTPError as e:
+        return {"result": "login" if e.code in (401, 403) else "down"}
+    except (OSError, ValueError):
+        return {"result": "down"}
+
+
+def login_from(body, keep_saved=True):
+    """The login the settings page asks for. An empty key or password keeps the saved one, unless
+    `keep_saved` is False: another device asked for a new qBittorrent address, and a saved key or password
+    must not be sent to an address it wasn't saved for."""
+    kind = body.get("login")
+    if not keep_saved and kind in ("key", "user") and not (body.get("key") if kind == "key" else body.get("pass")):
+        raise ValueError("For a new qBittorrent address, enter the " + ("API key" if kind == "key" else "password") +
+                         " again: a saved one is only sent to the address it was saved for.")
+    if kind == "key":
+        key = (body.get("key") or "").strip() or os.environ.get("QBT_API_KEY", "")
+        if not key:
+            raise ValueError("Enter the API key from qBittorrent (Options → Web UI → API key).")
+        return {"QBT_API_KEY": key}
+    if kind == "user":
+        user = (body.get("user") or "").strip()
+        if not user:
+            raise ValueError("Enter the qBittorrent user name.")
+        pw = body.get("pass") or ""
+        if not pw and user == os.environ.get("QBT_USER"):
+            pw = os.environ.get("QBT_PASS", "")
+        return {"QBT_USER": user, "QBT_PASS": pw}
+    if kind == "none":
+        return {}
+    raise ValueError("unknown login type")
+
+
+def check_url(url):
+    u = urllib.parse.urlparse((url or "").strip())
+    if u.scheme not in ("http", "https") or not u.netloc:
+        raise ValueError("The qBittorrent address should look like http://localhost:8080")
+    return url.strip().rstrip("/")
+
+
+def test_settings(body, local=True):
+    url = check_url(body.get("qbt_url"))
+    return probe_qbt(url, login_from(body, local or url == QBT_URL))
+
+
+def save_settings(body, local=True):
+    """Write settings.json (readable only by you) and restart with it. Settings fixed by environment
+    variables stay as they are. From another device (`local` False) a few can't change: whether other devices
+    may open the page or change the settings, so it can't lock itself out or hand the settings to others."""
+    cfg = read_settings_file()
+    new = {"QBT_URL": check_url(body.get("qbt_url"))}
+    port = int(body.get("port") or PORT)
+    if not 1024 <= port <= 65535:
+        raise ValueError("Choose a port between 1024 and 65535.")
+    if port != PORT:
+        with socket.socket() as sk:
+            try:
+                sk.bind(("0.0.0.0" if LAN else "127.0.0.1", port))
+            except OSError:
+                raise ValueError(f"Port {port} is used by another program.")
+    new["QBT_STATS_PORT"] = port
+    for k, f in (("QBT_STATS_LAN", "lan"), ("QBT_STATS_NOTIFY", "notify"), ("QBT_STATS_ALERTS", "alerts"),
+                 ("QBT_STATS_REMOTE_SETTINGS", "remote_settings")):
+        new[k] = "1" if body.get(f) else "0"
+    if not local:
+        new["QBT_STATS_LAN"] = "1" if LAN else "0"
+        new["QBT_STATS_REMOTE_SETTINGS"] = "1" if REMOTE_SETTINGS else "0"
+    if body.get("login") is not None:
+        login = login_from(body, local or new["QBT_URL"] == QBT_URL)
+        for k in LOGIN_KEYS:
+            cfg.pop(k, None)
+        new.update(login)
+    for k, v in new.items():
+        if k not in ENV_FIXED:
+            cfg[k] = v
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = SETTINGS_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(cfg, f, indent=2)
+    os.replace(tmp, SETTINGS_FILE)
+    new_port = PORT if "QBT_STATS_PORT" in ENV_FIXED else port
+    threading.Timer(0.5, lambda: (RESTART.set(), SERVER.shutdown())).start()
+    log("settings changed on the settings page; restarting")
+    return {"saved": True, "port": new_port if PUBLIC_PORT == PORT else PUBLIC_PORT}
+
+
+def restart_process():
+    """Start again with the new settings: the same program, the same arguments."""
+    for k in [k for k in os.environ if k.startswith("QBT_") and k not in ENV_FIXED]:
+        del os.environ[k]   # loaded from the old settings.json: the new copy reads the file again
+    args = [sys.executable] + sys.argv
+    if IS_WIN:   # Windows has no real exec: start a new copy, then leave
+        subprocess.Popen(args, stdout=sys.stdout, stderr=sys.stderr, close_fds=True,
+                         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        os._exit(0)
+    os.execv(sys.executable, args)
+
+
+# ---------------------------------------------------------------- blocking (settings page, this computer only)
+# Countries and providers (ASNs) become an IP filter file that qBittorrent loads: their address ranges from the
+# ISP database, plus the ranges of any blocklist file qBittorrent already used (kept and merged, never lost).
+# Single IP addresses go into qBittorrent's own list of banned IPs, next to any already there.
+BLOCKS_FILE = DATA_DIR / "blocks.json"
+FILTER_NAMES = ("ipfilter-a.dat", "ipfilter-b.dat")   # alternated, so qBittorrent sees a new path and reloads
+BLOCK_LOCK = threading.Lock()
+
+
+def _ip_text(packed):
+    a = ipaddress.IPv6Address(packed)
+    return str(a.ipv4_mapped) if a.ipv4_mapped else str(a)
+
+
+def read_blocks():
+    try:
+        b = json.loads(BLOCKS_FILE.read_text())
+    except (OSError, ValueError):
+        b = {}
+    b.setdefault("countries", [])
+    b.setdefault("asns", [])
+    return b
+
+
+def write_blocks(b):
+    tmp = BLOCKS_FILE.with_suffix(".tmp")
+    tmp.write_text(json.dumps(b, indent=2))
+    os.replace(tmp, BLOCKS_FILE)
+
+
+def filter_file_ok():
+    """qBittorrent has to be able to read the file qbt-stats writes: same computer, not inside Docker."""
+    host = (urllib.parse.urlparse(QBT_URL).hostname or "").lower()
+    if Path("/.dockerenv").exists():
+        return False, "qbt-stats runs in Docker, so qBittorrent can't read the filter file it would write."
+    if host not in ("localhost", "127.0.0.1", "::1"):
+        return False, "qBittorrent runs on another computer, so it can't read the filter file qbt-stats would write."
+    return True, ""
+
+
+def ours(path):
+    return bool(path) and Path(path).name in FILTER_NAMES and Path(path).parent == DATA_DIR
+
+
+def norm_desc(d):
+    """A blocklist entry's description, as it's grouped and matched ("Israel")."""
+    return re.sub(r"\s+", " ", d or "").strip()[:60]
+
+
+def _ip_norm(x):
+    """Blocklists often pad IPv4 addresses with zeros (001.002.003.004)."""
+    x = x.strip()
+    if "." in x and ":" not in x:
+        x = ".".join(str(int(o)) for o in x.split("."))
+    return str(ipaddress.ip_address(x))
+
+
+def parse_blocklist(path):
+    """Ranges from an eMule .dat or PeerGuardian .p2p blocklist: [(start, end, description)]."""
+    out, p = [], Path(path)
+    if p.suffix.lower() == ".p2b":
+        raise ValueError("the .p2b format can't be merged; use a .dat or .p2p version of the list")
+    p2p = re.compile(r"^(.*):\s*([0-9a-fA-F.:]+)\s*-\s*([0-9a-fA-F.:]+)\s*$")
+    with open(p, encoding="utf-8", errors="replace") as f:
+        for line in f:
+            line = line.strip()
+            if not line or line[0] in "#;/":
+                continue
+            try:
+                if p.suffix.lower() == ".dat" or line.count(",") >= 2:
+                    rng, level, *desc = [x.strip() for x in line.split(",")]
+                    if int(level or 0) > 127:     # eMule: 128 and up means "allowed"
+                        continue
+                    a, b = [x.strip() for x in rng.split("-", 1)]
+                    out.append((_ip_norm(a), _ip_norm(b), ",".join(desc)))
+                else:
+                    m = p2p.match(line)
+                    if m:
+                        out.append((_ip_norm(m[2]), _ip_norm(m[3]), m[1]))
+            except ValueError:
+                continue
+    return out
+
+
+def build_filter(b):
+    """Write the filter file for the blocked countries and providers (plus the kept blocklist). -> path, ranges"""
+    asn_db = DATA_DIR / "asn.db"
+    if not asn_db.exists():
+        raise ValueError("The ISP database isn't downloaded yet. Try again in a minute.")
+    con = sqlite3.connect(asn_db)
+    clean = lambda s: re.sub(r"[,\r\n]", " ", s)[:80]
+    lines, ccs, asns, vpn = [], set(b["countries"]), {int(a) for a in b["asns"]}, bool(b.get("vpn"))
+    for start, end, asn, name, cc in con.execute(
+            "SELECT r.start, r.end, r.asn, n.name, n.cc FROM ranges r JOIN names n ON n.asn = r.asn"):
+        # VPNs as the dashboard recognizes them: the VPN address list below, and providers named like one
+        if cc in ccs or asn in asns or (vpn and VPN_WORDS.search(name)):
+            why = COUNTRY_NAMES.get(cc, cc.upper()) if cc in ccs else f"AS{asn} {name}" if asn in asns else "VPN"
+            lines.append(f"{_ip_text(start)} - {_ip_text(end)} , 000 , qbt-stats: {clean(why)}")
+    con.close()
+    if vpn and (DATA_DIR / "vpn-ipv4.txt").exists():
+        for line in open(DATA_DIR / "vpn-ipv4.txt", encoding="utf-8", errors="ignore"):
+            try:
+                net = ipaddress.ip_network(line.strip(), strict=False)
+            except ValueError:
+                continue
+            lines.append(f"{net[0]} - {net[-1]} , 000 , qbt-stats: VPN")
+    kept, skip = 0, set(b.get("base_skip") or [])
+    if b.get("base"):
+        try:
+            for a, z, desc in parse_blocklist(b["base"]["path"]):
+                if norm_desc(desc) in skip:   # taken over by a block made here ("Manage it here")
+                    continue
+                lines.append(f"{a} - {z} , 000 , {clean(desc) or 'your blocklist'}")
+                kept += 1
+        except (OSError, ValueError) as e:   # never drop the user's own list without a word
+            raise ValueError(f"Your existing blocklist ({b['base']['path']}) couldn't be read, so nothing was "
+                             f"changed: {e}")
+    name = FILTER_NAMES[1] if b.get("file") == FILTER_NAMES[0] else FILTER_NAMES[0]
+    path = DATA_DIR / name
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for other in FILTER_NAMES:
+        if other != name:
+            (DATA_DIR / other).unlink(missing_ok=True)
+    b["file"] = name
+    return path, len(lines) - kept, kept
+
+
+def apply_blocks(b, qbt):
+    """Point qBittorrent at a fresh filter file, or give it back its own settings when nothing is blocked."""
+    prefs = qbt.get("app/preferences")
+    cur_path, cur_on = prefs.get("ip_filter_path", ""), bool(prefs.get("ip_filter_enabled"))
+    if "original" not in b:   # the first time: remember qBittorrent's own filter, to merge it and to restore it
+        b["original"] = {"enabled": cur_on, "path": cur_path}
+    elif cur_path and not ours(cur_path) and cur_path != (b.get("base") or {}).get("path"):
+        b["original"] = {"enabled": cur_on, "path": cur_path}   # changed in qBittorrent since: keep the new one
+        b["base_skip"] = []
+    orig = b["original"]
+    b["base"] = {"path": orig["path"]} if orig["enabled"] and orig["path"] and not ours(orig["path"]) else None
+    if not b["base"]:
+        b["base_skip"] = []
+    if b["countries"] or b["asns"] or b.get("vpn") or b.get("base_skip"):
+        ok, why = filter_file_ok()
+        if not ok:
+            raise ValueError(why)
+        path, n, kept = build_filter(b)
+        if n + kept:
+            qbt.post("app/setPreferences", json=json.dumps({"ip_filter_enabled": True, "ip_filter_path": str(path)}))
+        else:   # everything unblocked, and what's left of your own list is nothing: filtering off
+            qbt.post("app/setPreferences", json=json.dumps({"ip_filter_enabled": False, "ip_filter_path": orig["path"]}))
+            for f in FILTER_NAMES:
+                (DATA_DIR / f).unlink(missing_ok=True)
+            b.pop("file", None)
+        b["ranges"], b["kept"] = n, kept
+    else:
+        qbt.post("app/setPreferences", json=json.dumps({"ip_filter_enabled": orig["enabled"],
+                                                        "ip_filter_path": orig["path"]}))
+        for f in FILTER_NAMES:
+            (DATA_DIR / f).unlink(missing_ok=True)
+        b.pop("file", None)
+        b["ranges"], b["kept"] = 0, 0
+    b["asn_db_mtime"] = (DATA_DIR / "asn.db").stat().st_mtime if (DATA_DIR / "asn.db").exists() else 0
+    b["vpn_mtime"] = (DATA_DIR / "vpn-ipv4.txt").stat().st_mtime if (DATA_DIR / "vpn-ipv4.txt").exists() else 0
+    write_blocks(b)
+
+
+def refresh_blocks(qbt):
+    """After the weekly ISP database and VPN list updates the ranges change: write the filter file again."""
+    b = read_blocks()
+    if not (b["countries"] or b["asns"] or b.get("vpn")) or not (DATA_DIR / "asn.db").exists():
+        return
+    vpn_list = DATA_DIR / "vpn-ipv4.txt"
+    if (DATA_DIR / "asn.db").stat().st_mtime != b.get("asn_db_mtime") or \
+            (b.get("vpn") and vpn_list.exists() and vpn_list.stat().st_mtime != b.get("vpn_mtime")):
+        with BLOCK_LOCK:
+            apply_blocks(b, qbt)
+        log("block list rebuilt from the updated ISP database")
+
+
+def upload_shares(con, dim, keys, days=30):
+    """Each key's share of all upload in the last `days` days (what blocking it would have cost)."""
+    since = int(time.time()) - days * 86400
+    total = con.execute("SELECT SUM(up) FROM dim_hour WHERE dim = ? AND hour >= ?", (dim, since)).fetchone()[0] or 0
+    if not keys:
+        return {}, total
+    q = ",".join("?" * len(keys))
+    got = dict(con.execute(f"SELECT key, SUM(up) FROM dim_hour WHERE dim = ? AND hour >= ? AND key IN ({q}) "
+                           "GROUP BY key", [dim, since, *keys]).fetchall())
+    return {k: (got.get(k) or 0) / total if total else 0 for k in keys}, total
+
+
+def asn_names(asns):
+    if not asns or not (DATA_DIR / "asn.db").exists():
+        return {}
+    c = sqlite3.connect(DATA_DIR / "asn.db")
+    q = ",".join("?" * len(asns))
+    out = {str(a): (n.split(" - ", 1)[1] if " - " in n else n, cc)
+           for a, n, cc in c.execute(f"SELECT asn, name, cc FROM names WHERE asn IN ({q})", [int(a) for a in asns])}
+    c.close()
+    return out
+
+
+BASE_SUMMARY = {}   # (path, mtime) -> what a blocklist of your own blocks
+
+
+def base_summary(path):
+    """What a blocklist qBittorrent already used blocks, grouped by the descriptions in it ("Israel"):
+    {"file", "ranges", "groups": [{"name", "cc", "ranges"}], "more"}. Descriptions that are a country's name
+    get its code, so the settings can show its flag and what it received of your upload."""
+    try:
+        key = (path, Path(path).stat().st_mtime)
+    except OSError:
+        return None
+    if key not in BASE_SUMMARY:
+        try:
+            ranges = parse_blocklist(path)
+        except (OSError, ValueError):
+            return None
+        by_name = {n.lower(): c for c, n in COUNTRY_NAMES.items()}
+        counts = {}
+        for _, _, desc in ranges:
+            d = norm_desc(desc)
+            counts[d] = counts.get(d, 0) + 1
+        groups = sorted(counts.items(), key=lambda x: -x[1])
+        BASE_SUMMARY.clear()
+        BASE_SUMMARY[key] = {"file": Path(path).name, "ranges": len(ranges), "more": max(0, len(groups) - 12),
+                             "groups": [{"name": d, "cc": by_name.get(d.lower()), "ranges": n} for d, n in groups[:12]]}
+    return BASE_SUMMARY[key]
+
+
+def blocks_state(qbt):
+    b = read_blocks()
+    ok, why = filter_file_ok()
+    con = db()
+    csh, _ = upload_shares(con, "country", b["countries"])
+    vsh, _ = upload_shares(con, "kind", ["vpn"])
+    ash, _ = upload_shares(con, "isp", [str(a) for a in b["asns"]])
+    blocked = con.execute("SELECT SUM(n) FROM blocked_hour WHERE hour >= ?", (int(time.time()) - 86400,)).fetchone()[0]
+    con.close()
+    names = asn_names(b["asns"])
+    try:
+        prefs = qbt.get("app/preferences")
+        ips = [x.strip() for x in (prefs.get("banned_IPs") or "").splitlines() if x.strip()]
+        qbt_filter = {"enabled": bool(prefs.get("ip_filter_enabled")), "path": prefs.get("ip_filter_path", "")}
+        qbt_error = None
+    except Exception as e:
+        ips, qbt_filter, qbt_error = [], None, str(e)
+    base = (b.get("base") or {}).get("path") if b.get("base") else \
+        (qbt_filter["path"] if qbt_filter and qbt_filter["enabled"] and not ours(qbt_filter["path"]) else None)
+    summary = base_summary(base) if base else None
+    if summary:
+        skip = set(b.get("base_skip") or [])
+        summary = {**summary, "groups": [g for g in summary["groups"] if g["name"] not in skip],
+                   "taken": len(skip & {g["name"] for g in summary["groups"]})}
+        ccs = [g["cc"] for g in summary["groups"] if g["cc"]]
+        con = db()
+        bsh, _ = upload_shares(con, "country", ccs)
+        con.close()
+        summary = {**summary, "groups": [{**g, "share": bsh.get(g["cc"], 0) if g["cc"] else None} for g in summary["groups"]]}
+    return {
+        "countries": [{"key": c, "name": COUNTRY_NAMES.get(c, c.upper()), "share": csh.get(c, 0)} for c in b["countries"]],
+        "providers": [{"key": str(a), "name": names.get(str(a), ("AS" + str(a), "??"))[0],
+                       "cc": names.get(str(a), ("", "??"))[1], "share": ash.get(str(a), 0)} for a in b["asns"]],
+        "ips": ips, "file_ok": ok, "why_not": why, "ranges": b.get("ranges", 0), "kept": b.get("kept", 0),
+        "base": base, "base_summary": summary, "vpn": bool(b.get("vpn")), "vpn_share": vsh.get("vpn", 0),
+        "blocked_24h": blocked or 0, "qbt_error": qbt_error}
+
+
+def ever_seen(con, dim, keys):
+    """The keys that ever had a peer connect or exchange data, since recording began."""
+    if not keys:
+        return set()
+    q = ",".join("?" * len(keys))
+    return {r[0] for r in con.execute(f"SELECT key FROM dim_hour WHERE dim = ? AND key IN ({q}) GROUP BY key "
+                                      "HAVING SUM(conns) + SUM(up) + SUM(down) > 0", [dim, *keys])}
+
+
+def block_search(q):
+    """Countries or providers to block, with what they received of your upload in the last 30 days, and
+    whether they ever connected at all."""
+    kind, text = q.get("kind"), (q.get("q") or "").strip().lower()
+    con = db()
+    if kind == "country":
+        cands = [c for c, n in COUNTRY_NAMES.items() if not text or text in n.lower() or text == c]
+        sh, _ = upload_shares(con, "country", cands)
+        rows = sorted(cands, key=lambda c: (-sh.get(c, 0), COUNTRY_NAMES[c]))[:25]
+        seen = ever_seen(con, "country", rows)
+        con.close()
+        return {"results": [{"key": c, "name": COUNTRY_NAMES[c], "share": sh.get(c, 0), "seen": c in seen}
+                            for c in rows]}
+    if kind != "isp":
+        con.close()
+        raise ValueError("kind must be country or isp")
+    seen = [r[0] for r in con.execute("SELECT key FROM dim_hour WHERE dim = 'isp' AND hour >= ? GROUP BY key "
+                                      "ORDER BY SUM(up) DESC LIMIT 400", (int(time.time()) - 30 * 86400,))]
+    found = []
+    if (DATA_DIR / "asn.db").exists() and text:
+        c = sqlite3.connect(DATA_DIR / "asn.db")
+        num = text.removeprefix("as")
+        found = [str(r[0]) for r in c.execute("SELECT asn FROM names WHERE lower(name) LIKE ? OR asn = ? LIMIT 200",
+                                              (f"%{text}%", int(num) if num.isdigit() else -1))]
+        c.close()
+    cands = list(dict.fromkeys(([k for k in seen if k in set(found)] if text else seen[:25]) + found))
+    cands = [k for k in cands if k.isdigit()]
+    sh, _ = upload_shares(con, "isp", cands)
+    names = asn_names(cands)
+    rows = sorted(cands, key=lambda k: -sh.get(k, 0))[:25]
+    met = ever_seen(con, "isp", rows)
+    con.close()
+    return {"results": [{"key": k, "name": names.get(k, ("AS" + k, "??"))[0], "cc": names.get(k, ("", "??"))[1],
+                         "share": sh.get(k, 0), "seen": k in met} for k in rows]}
+
+
+def adopt_base(qbt):
+    """"Manage it here": the countries in your own blocklist become blocks made here, which can be unblocked one by
+    one. Their ranges from the list are left out from then on; the rest of the list stays as it is. The file itself
+    is never changed."""
+    with BLOCK_LOCK:
+        b = read_blocks()
+        prefs = qbt.get("app/preferences")
+        path = (b.get("base") or {}).get("path") if b.get("base") else \
+            (prefs.get("ip_filter_path") if prefs.get("ip_filter_enabled") and not ours(prefs.get("ip_filter_path")) else None)
+        summary = base_summary(path) if path else None
+        if not summary:
+            raise ValueError("There's no blocklist of your own to take over.")
+        # every group, not only the 12 shown
+        by_name = {n.lower(): c for c, n in COUNTRY_NAMES.items()}
+        groups = {norm_desc(d) for _, _, d in parse_blocklist(path)}
+        done = set(b.get("base_skip") or [])
+        found = {d: by_name[d.lower()] for d in groups - done if d.lower() in by_name}
+        if not found:
+            raise ValueError("Your blocklist has no countries in it that could be managed here.")
+        before = json.loads(json.dumps(b))
+        for d, cc in found.items():
+            if cc not in b["countries"]:
+                b["countries"].append(cc)
+        b["base_skip"] = sorted(set(b.get("base_skip") or []) | set(found))
+        try:
+            apply_blocks(b, qbt)
+        except Exception:
+            write_blocks(before) if BLOCKS_FILE.exists() else None
+            raise
+    log("block: took over", len(found), "countries from your own blocklist")
+    return blocks_state(qbt)
+
+
+def block_change(body, qbt):
+    """{"do": "add" | "remove", "kind": "country" | "isp" | "ip", "key": ...}"""
+    do, kind, key = body.get("do"), body.get("kind"), str(body.get("key") or "").strip()
+    if do == "adopt":
+        return adopt_base(qbt)
+    if do not in ("add", "remove"):
+        raise ValueError("do must be add, remove or adopt")
+    if kind == "ip":
+        try:
+            ip = str(ipaddress.ip_address(key))
+        except ValueError:
+            raise ValueError(f"“{key[:60]}” isn't an IP address, like 203.0.113.5.") from None
+        prefs = qbt.get("app/preferences")
+        ips = [x.strip() for x in (prefs.get("banned_IPs") or "").splitlines() if x.strip()]
+        ips = [x for x in ips if x != ip] + ([ip] if do == "add" else [])
+        qbt.post("app/setPreferences", json=json.dumps({"banned_IPs": "\n".join(ips)}))
+        if do == "add":   # also drop it right now if it's connected
+            try:
+                qbt.post("transfer/banPeers", peers=f"[{ip}]:1" if ":" in ip else f"{ip}:1")
+            except Exception:
+                pass
+        log("block:", do, "IP")
+        return blocks_state(qbt)
+    with BLOCK_LOCK:
+        b = read_blocks()
+        if kind == "vpn":   # all known VPN services: one switch
+            before = b.get("vpn", False)
+            b["vpn"] = do == "add"
+            try:
+                apply_blocks(b, qbt)
+            except Exception:
+                b["vpn"] = before
+                raise
+            log("block:", do, "VPNs")
+            return blocks_state(qbt)
+        if kind == "country":
+            if key not in COUNTRY_NAMES:
+                raise ValueError("unknown country")
+            lst = b["countries"]
+        elif kind == "isp":
+            if not key.removeprefix("AS").isdigit():
+                raise ValueError("unknown provider")
+            key, lst = int(key.removeprefix("AS")), b["asns"]
+        else:
+            raise ValueError("kind must be country, isp, vpn or ip")
+        if do == "add" and key not in lst:
+            lst.append(key)
+        if do == "remove" and key in lst:
+            lst.remove(key)
+        try:
+            apply_blocks(b, qbt)
+        except Exception:
+            if do == "add" and key in lst:   # nothing changed in qBittorrent: don't keep it in the list either
+                lst.remove(key)
+            raise
+    log("block:", do, kind, key)
+    return blocks_state(qbt)
+
+
 SPEED_STEPS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400)
 SAMPLER = None
 
 
 def speed_history(q):
     """Upload and download speed for the last `span` seconds (up to a year), at most ~400 points.
-    Up to 15 minutes: every sample (1.5 s apart). Up to SPEED_MIN_DAYS days: per-minute data, else per hour.
-    Each point is the average over the time measured in its bucket, with the bucket's peaks; gaps are left out."""
+    Up to 15 minutes: every sample (1.5 s apart); up to RAW_KEEP: those samples per 10 seconds. Up to SPEED_MIN_DAYS
+    days: per-minute data, else per hour. Each point is the average over the time measured in its bucket, with the
+    bucket's peaks; gaps are left out."""
     now = int(time.time())
     span = max(60, min(366 * 86400, int(float(q.get("span") or 300))))
     t0 = now - span
-    if span <= 900 and SAMPLER:
-        with SAMPLER.lock:
-            pts = [{"t": t, "up": u, "down": d} for t, u, d in SAMPLER.recent if t >= t0]
-        return {"now": now, "span": span, "step": SPEED_EVERY, "points": pts}
+    first = speed_first()
+    if span <= RAW_KEEP:
+        con = db()
+        raw = [tuple(r) for r in con.execute("SELECT t, up, dl FROM speed_raw WHERE t >= ? ORDER BY t", (t0,))]
+        con.close()
+        if SAMPLER:
+            with SAMPLER.lock:
+                raw += [x for x in SAMPLER.recent if x[0] >= t0]
+        if span <= 900:
+            return {"now": now, "span": span, "step": SPEED_EVERY, "first": first,
+                    "points": [{"t": t, "up": u, "down": d} for t, u, d in raw]}
+        step, rows = 10, {}
+        for t, u, d in raw:
+            a = rows.setdefault(t - t % step, [0, 0, 0, 0, 0])
+            a[0] += 1; a[1] += u; a[2] += d; a[3] = max(a[3], u); a[4] = max(a[4], d)
+        return {"now": now, "span": span, "step": step, "first": first, "points": [
+            {"t": b, "up": a[1] / a[0], "down": a[2] / a[0], "up_max": a[3], "down_max": a[4]} for b, a in sorted(rows.items())]}
     step = next((s for s in SPEED_STEPS if span / s <= 400), SPEED_STEPS[-1])
     off = time.localtime(now).tm_gmtoff   # buckets of an hour or more start at local round times
     rows = {}
@@ -1433,7 +2151,18 @@ def speed_history(q):
         a[4] = max(a[4], dm or 0)
     pts = [{"t": b, "up": a[1] / a[0], "down": a[2] / a[0], "up_max": a[3], "down_max": a[4]}
            for b, a in sorted(rows.items()) if a[0] > 0]
-    return {"now": now, "span": span, "step": step, "points": pts}
+    return {"now": now, "span": span, "step": step, "first": first, "points": pts}
+
+
+def speed_first():
+    """When the speed history begins: the Live chart zooms out no further."""
+    con = db()
+    h = con.execute("SELECT MIN(hour) FROM speed_hour WHERE samples > 0").fetchone()[0]
+    m = con.execute("SELECT MIN(minute) FROM speed_min").fetchone()[0]
+    con.close()
+    if m is not None and (h is None or m - h < 3600):   # the minutes go back as far: they say it to the minute
+        return m
+    return h
 
 
 # ---------------------------------------------------------------- hall of fame
@@ -1638,6 +2367,11 @@ def lan_host_ok(host):
         return False
 
 
+STATIC = {"icon.svg": "image/svg+xml", "icon-192.png": "image/png", "icon-512.png": "image/png",
+          "apple-touch-icon.png": "image/png", "favicon-64.png": "image/png",
+          "manifest.webmanifest": "application/manifest+json"}
+
+
 class Handler(BaseHTTPRequestHandler):
     def is_local(self):
         """May this request change anything? Only from this computer itself, or from QBT_STATS_ACT_FROM."""
@@ -1646,6 +2380,11 @@ class Handler(BaseHTTPRequestHandler):
         if client.is_loopback and host in ALLOWED_HOSTS:
             return True
         return any(client in n for n in ACT_FROM) and (host in ALLOWED_HOSTS or lan_host_ok(host))
+
+    def can_configure(self):
+        """May this request open and change the settings and blocking? This computer, or with
+        QBT_STATS_REMOTE_SETTINGS any device on the home network."""
+        return self.is_local() or (REMOTE_SETTINGS and self.host_ok())
 
     def host_ok(self):
         # Reading is allowed from this computer and from devices on the home network, by IP or .local name.
@@ -1666,9 +2405,18 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, "text/html; charset=utf-8", (HERE / "dashboard.html").read_bytes())
             if u.path == "/world.json":
                 return self.send(200, "application/json", (HERE / "world.json").read_bytes(), cache=True)
+            name = "favicon-64.png" if u.path == "/favicon.ico" else u.path.removeprefix("/static/")
+            if name in STATIC and (u.path.startswith("/static/") or u.path == "/favicon.ico"):
+                return self.send(200, STATIC[name], (HERE / "static" / name).read_bytes(), cache=True)
+            if u.path in ("/api/settings", "/api/blocks", "/api/blocks/search"):
+                if not self.can_configure():
+                    return self.send(403, "application/json", b'{"error": "only on the computer qbt-stats runs on"}')
+                res = current_settings() if u.path == "/api/settings" else \
+                    blocks_state(SERVER_QBT) if u.path == "/api/blocks" else block_search(q)
+                return self.send(200, "application/json", json.dumps(res).encode())
             routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
-                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/fame": lambda: hall_of_fame(q),
+                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/fame": lambda: hall_of_fame(q),
                       "/api/version": lambda: {"version": __version__}}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
@@ -1677,18 +2425,24 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(404, "text/plain", b"not found")
             if u.path == "/api/stats":
                 res["can_act"] = self.is_local()   # other devices get a read-only page
+                res["can_configure"] = self.can_configure()
                 res["version"] = __version__
             self.send(200, "application/json", json.dumps(res).encode())
         except PermissionError as e:
             self.send(502, "application/json", json.dumps({"error": str(e)}).encode())
         except (urllib.error.URLError, ConnectionError, OSError) as e:
             self.send(502, "application/json", json.dumps({"error": f"qBittorrent not reachable: {e}"}).encode())
+        except Exception as e:   # a bug: answer with it instead of dropping the connection
+            log("request failed:", self.path.split("?")[0], repr(e))
+            self.send(500, "application/json", json.dumps({"error": "internal error"}).encode())
 
     def do_POST(self):
         # Only the dashboard itself may change things: same host, same origin, and a custom header that
         # other websites can't send without the browser asking this server first (which it never allows).
         origin = self.headers.get("Origin")
-        if (not self.is_local() or self.headers.get("X-QBT-Stats") != "1"
+        local = self.is_local()
+        allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks") else local
+        if (not allowed or self.headers.get("X-QBT-Stats") != "1"
                 or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
         try:
@@ -1700,6 +2454,12 @@ class Handler(BaseHTTPRequestHandler):
                 res = {"title": title, "text": text}
             elif self.path == "/api/action":
                 res = do_action(body, SERVER_QBT)
+            elif self.path == "/api/settings/test":
+                res = test_settings(body, local)
+            elif self.path == "/api/settings":
+                res = save_settings(body, local)
+            elif self.path == "/api/blocks":
+                res = block_change(body, SERVER_QBT)
             else:
                 return self.send(404, "text/plain", b"not found")
             self.send(200, "application/json", json.dumps(res).encode())
@@ -1724,24 +2484,49 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
 
+SERVER = None
+
+
+def save_pending():
+    """Write the speed samples not yet in the database, so a restart leaves no gap in the Live chart."""
+    try:
+        con = db()
+        with con:
+            SAMPLER.flush(con)
+        con.close()
+    except Exception as e:
+        log("couldn't save the last speed samples:", e)
+
+
+def stop(*_):
+    raise KeyboardInterrupt   # the service manager stops it (SIGTERM): leave like Ctrl+C, saving first
+
+
 def main():
-    global SAMPLER
+    global SAMPLER, SERVER
     sampler = SAMPLER = Sampler()
     c = Collector(sampler)
     threading.Thread(target=c.run, daemon=True).start()
     threading.Thread(target=sampler.run, daemon=True).start()
     # home network can read; only this computer can act
     try:
-        srv = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), Handler)
+        srv = SERVER = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), Handler)
     except OSError as e:
         sys.exit(f"qbt-stats can't use port {PORT}: {e.strerror}. Another program uses it; "
                  f"pick another port with QBT_STATS_PORT (installer: --port).")
-    lan = f"  (also http://{HOST_NAME}.local:{PORT} at home, read-only)" if LAN else ""
+    lan = f"  (also http://{HOST_NAME}.local:{PORT} at home, " \
+          f"{'settings can be changed there too' if REMOTE_SETTINGS else 'read-only'})" if LAN else ""
     print(f"qbt-stats {__version__}: http://localhost:{PORT}{lan}  data: {DATA_DIR}", flush=True)
+    signal.signal(signal.SIGTERM, stop)
     try:
         srv.serve_forever()
     except KeyboardInterrupt:
-        pass
+        save_pending()
+        return
+    save_pending()
+    if RESTART.is_set():
+        srv.server_close()
+        restart_process()
 
 
 if __name__ == "__main__":

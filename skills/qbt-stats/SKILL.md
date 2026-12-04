@@ -44,6 +44,8 @@ in chat, and never put one in a command or file yourself. Give them the command 
 `python3 "ROOT/install.py" --api-key` (or `--qbt-user NAME`). The installer checks an API key before saving it.
 Settings are kept in `settings.json` in the data folder; updating keeps them, so a plain
 `python3 "ROOT/install.py"` is right for updates. `--no-login` forgets a saved key or password.
+Easier for the user: the dashboard's own settings (⚙︎ at the top right, on the computer it runs on) change the
+login, address, port and notifications, and the user types any key or password there themselves.
 
 When it says `Installed`, check `curl -s -o /dev/null -w "%{http_code}" http://localhost:8899/` gives 200,
 then tell the user to open http://localhost:8899. The first ISP database download takes a minute; charts fill

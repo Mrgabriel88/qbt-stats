@@ -26,7 +26,8 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-FILES = ("qbt_stats.py", "dashboard.html", "world.json")
+FILES = ("qbt_stats.py", "dashboard.html", "world.json", "static/icon.svg", "static/icon-192.png", "static/icon-512.png",
+         "static/apple-touch-icon.png", "static/favicon-64.png", "static/manifest.webmanifest")
 IS_MAC, IS_WIN = sys.platform == "darwin", os.name == "nt"
 
 
@@ -371,6 +372,7 @@ def main():
         sys.exit(f"missing next to install.py: {', '.join(missing)}")
     ddir.mkdir(parents=True, exist_ok=True)
     for f in FILES:
+        (ddir / f).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(HERE / f, ddir / f)
     script = ddir / "qbt_stats.py"
 

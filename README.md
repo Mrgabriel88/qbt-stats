@@ -47,17 +47,20 @@ Details for each option follow [below](#install).
 
 ## Features
 
-- **Overview**: upload, download and ratio for any period (day, week, month, year, all time or custom dates), compared with the period before. Drag across a chart to zoom in.
-- **Live**: current speeds, peers and torrents, updated every 2 seconds.
+- **Overview**: upload, download and ratio for any period (day, week, month, year, all time or custom dates), compared with the period before. Zoom with the mouse wheel or by pinching, or drag across a chart to pick a range.
+- **Live**: current speeds, peers and torrents, updated every 2 seconds, and a speed chart from the last 5 minutes back to a year.
 - **Map**: an interactive, zoomable world map of where your upload goes. Click a country to see its ISPs, torrents and clients.
 - **Peers**: countries, ISPs, home connections vs. VPNs vs. data centers, BitTorrent clients, and how peers found you (tracker, DHT, PeX, incoming).
 - **Library**: every torrent with its upload, ratio and seeding time. Sort, search and filter by category, tag or tracker. Pause, resume, set limits or remove torrents (removal asks for confirmation).
 - **Health**: uptime, tracker status, blocked IPs, disk space with a fill-up forecast, and wasted data.
 - **Hall of Fame**: your top days, weeks and months for upload, download, peak speeds, peers and more. It shows the top 10, expandable to the top 100.
 - **Peak speeds** are measured every 1.5 seconds and stored to the exact minute.
-- **Notifications** (optional): a weekly summary every Monday, and a warning before the download disk fills up.
-- **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything.
-- Light, dark and automatic themes, and a customizable layout.
+- **Notifications** (optional): a weekly summary every Monday, a warning before the download disk fills up, and an alert when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.
+- **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything, unless you turn on *…and change these settings* in the settings: then other devices at home can change the settings and blocking too (`QBT_STATS_REMOTE_SETTINGS=1`). Pausing, limiting and removing torrents stays on that computer either way.
+- **Settings in the app** (⚙︎ at the top right): the qBittorrent address and login, the port, access from other devices and notifications. For each browser: the theme, MB/s or Mbit/s, and how dates and times are written (British by default, American with AM/PM, Swiss with numbers like 1'000'123, or the device's own format). Saving restarts qbt-stats with the new settings.
+- **Blocking** in the settings: block countries, providers or single IP addresses. qbt-stats shows how much of your upload each one received before you confirm, and keeps any blocklist you already use in qBittorrent. See [Blocking peers](#blocking-peers).
+- **Made for phones too**: a compact header, tables as cards, and *Add to Home Screen* for an app icon.
+- Light, dark and automatic themes, speeds in MB/s or Mbit/s, and a customizable layout.
 
 ## Requirements
 
@@ -190,7 +193,7 @@ Check these settings first:
 - **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
 - **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
 
-The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.2` and `0.2.0` are available (older versions too, e.g. `0.1.0`).
+The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.3` and `0.3.0` are available (older versions too, e.g. `0.2.0`).
 
 In Docker, the dashboard is **read-only** by default: inside a container, every browser looks like another device. To pause, limit and remove torrents from the page, set `QBT_STATS_ACT_FROM` to the IP addresses that may do so.
 
@@ -209,20 +212,41 @@ The dashboard uses port **8899**, which is free on most computers.
 - IANA registered 8899 in 2008 for *ospf-lite*, an experimental routing protocol that home computers don't run.
 - On **QNAP NAS** boxes, the Real-Time Remote Replication (RTRR) service also uses 8899.
 
-The installer checks the port first. If another program uses it, choose another one, e.g. `python3 install.py --port 8900`. In Docker, change the left number in `ports:`.
+The installer checks the port first. If another program uses it, choose another one in the settings, or with e.g. `python3 install.py --port 8900`. In Docker, change the left number in `ports:`.
 
 ## Opening it from other devices
 
 By default, phones, tablets and other computers on your home network can **read** the dashboard. They open it at `http://<computer-name>.local:8899` or `http://<computer-ip>:8899`.
 
-They can't pause, limit or remove torrents. Those controls are hidden and the server refuses them.
+They can't pause, limit or remove torrents, or change settings. Those controls are hidden and the server refuses them.
 
-The server only answers to IP addresses and `.local` names from your own network, and refuses other host names. Use `--no-lan` to turn this off.
+To put it on a phone's home screen like an app: in Safari, tap Share → *Add to Home Screen*; in Chrome, ⋮ → *Add to Home screen*.
+
+The server only answers to IP addresses and `.local` names from your own network, and refuses other host names. To turn this off, untick *Other devices at home may open it* in the settings, or use `--no-lan`.
 
 If another device can't connect, allow incoming connections for Python in the firewall:
 
 - **macOS**: System Settings → Network → Firewall → Options.
 - **Windows**: Windows Defender Firewall.
+
+## Blocking peers
+
+In the settings (⚙︎), under **Blocking**, you can block:
+
+- **Countries and providers.** qbt-stats writes their address ranges, from its ISP database, into an IP filter file in its data folder and tells qBittorrent to use it. The file is rebuilt when the ISP database updates each week.
+- **All known VPN services**, with one switch. These are the peers the dashboard marks as a VPN: addresses on the [X4BNet](https://github.com/X4BNet/lists_vpn) VPN list, and providers named like a VPN service. Small or new VPN services aren't recognized.
+- **Single IP addresses.** These go into qBittorrent's own list of banned IPs (*Options → Connection → Manually banned IP addresses*), next to any already there.
+
+If qBittorrent already uses an IP filter file (a blocklist in `.dat` or `.p2p` format), its ranges are copied into the file qbt-stats writes, so they keep working. Remove all blocks and qBittorrent gets its own file and setting back. Lists in `.p2b` format can't be merged; use a `.dat` or `.p2p` version.
+
+The settings show what that list blocks, marked *Your list*. To unblock its entries one by one, press **Manage it here**: the countries in the list become blocks made in qbt-stats, and their ranges then come from qbt-stats' ISP database instead of the list. Other entries stay as they are, and the list file itself is never changed.
+
+Good to know:
+
+- A country is where each network is registered, so peers using a VPN show up where the VPN is.
+- Every block costs upload. The settings show what each country or provider received of yours in the last 30 days.
+- Countries and providers only work when qBittorrent runs on the same computer as qbt-stats, outside Docker, because qBittorrent has to read the filter file. Single IP addresses always work.
+- Blocking only works from the computer qbt-stats runs on, unless other devices may change the settings (*…and change these settings*).
 
 ## Privacy
 
@@ -253,7 +277,7 @@ python3 scripts/fake_qbittorrent.py /tmp/qbt-demo &    # a pretend qBittorrent f
 QBT_STATS_DIR=/tmp/qbt-demo QBT_STATS_PORT=8897 QBT_URL=http://127.0.0.1:18080 QBT_STATS_NOTIFY=0 python3 qbt_stats.py
 ```
 
-Then open http://localhost:8897. All torrents in it are freely shareable files, such as Linux images and open movies, and all traffic is invented. Add `?lang=en-US` to the address (e.g. `http://localhost:8897/?lang=en-US`) to show dates in another language than your browser's.
+Then open http://localhost:8897. All torrents in it are freely shareable files, such as Linux images and open movies, and all traffic is invented. Dates and numbers are in British English (24-hour clock); add `?lang=en-US` or another language to the address (e.g. `http://localhost:8897/?lang=de-CH`) to show them differently.
 
 ## Contributing
 
