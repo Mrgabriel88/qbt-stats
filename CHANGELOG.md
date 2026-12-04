@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- Zoom the overview charts with the mouse wheel, a trackpad pinch or two fingers on a touchscreen; the page's period follows.
+- The live speed chart reaches from 5 minutes back to a year: zoom it, or pick 5 min, 1 hour, 1 day, 1 week or 1 month. Speed is now stored per minute for 35 days, and per hour beyond that.
+- The By category and By tag tables fit without sideways scrolling.
+
 ## 0.1.0
 
 First release.

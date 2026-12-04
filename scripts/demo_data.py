@@ -114,7 +114,7 @@ def main(out):
             con.executemany(f"INSERT OR REPLACE INTO {table}({','.join(cols)}) VALUES({','.join('?' * len(cols))})",
                             rows)
 
-    th, dh, sh, ph, uh, tdd, cdd, sd, bh = {}, {}, [], [], [], {}, {}, {}, {}
+    th, dh, sh, ph, uh, tdd, cdd, sd, bh, sm = {}, {}, [], [], [], {}, {}, {}, {}, []
     totals = {h: [0, 0, 0] for h in hashes}
     for hour in range(start, hour_now + 3600, 3600):
         lt = time.localtime(hour)
@@ -192,6 +192,11 @@ def main(out):
         at = hour + rnd.randrange(60) * 60
         sh.append((hour, 3600, int(hour_up), up_max, int(hour_down), dl_max, 0, 0, 0,
                    tot_max, at, hour + rnd.randrange(60) * 60 if hour_down else None, at))
+        if age_days <= 35:   # per-minute speed for the zoomable speed chart: wobbling around the hour's average
+            for m in range(60):
+                f = max(0.0, 1 + 0.45 * math.sin(m / 7 + hour / 3600) + rnd.uniform(-0.35, 0.35))
+                u, dn = avg_up * f, avg_dl * f
+                sm.append((hour + m * 60, 60, u * 60, dn * 60, int(u * rnd.uniform(1.1, 1.6)), int(dn * 1.2)))
         peers = int(40 + 90 * daily * growth * weekly * rnd.uniform(0.8, 1.2))
         ph.append((hour, 360, peers * 360, int(peers * rnd.uniform(1.2, 1.5)), hour + rnd.randrange(60) * 60))
         uh.append((hour, 3600, 0, 0, 0) if rnd.random() > 0.03 else (hour, 3000, 600, 0, 0))
@@ -202,6 +207,7 @@ def main(out):
     ins("torrent_hour", [(hr, h, u, d) for (hr, h), (u, d) in th.items()])
     ins("dim_hour", [(hr, dim, k, u, d, c) for (hr, dim, k), (u, d, c) in dh.items()])
     ins("speed_hour", sh)
+    ins("speed_min", sm)
     ins("peers_hour", ph)
     ins("uptime_hour", uh)
     ins("seed_day", [(d, h, min(86400, s)) for (d, h), s in sd.items()])

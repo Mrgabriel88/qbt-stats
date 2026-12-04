@@ -27,6 +27,7 @@ __version__ = "0.1.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in st
 STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
 
 import bisect
+import collections
 import gzip
 import http.cookiejar
 import ipaddress
@@ -80,6 +81,7 @@ DB_PATH = DATA_DIR / "stats.db"
 PORT = int(os.environ.get("QBT_STATS_PORT", "8899"))
 INTERVAL = int(os.environ.get("QBT_STATS_INTERVAL", "30"))
 SPEED_EVERY = float(os.environ.get("QBT_STATS_SPEED_EVERY", "1.5"))   # one tiny request
+SPEED_MIN_DAYS = 35     # per-minute speed history; older speed comes from the hourly table
 PEERS_EVERY = float(os.environ.get("QBT_STATS_PEERS_EVERY", "10"))    # only changes since the last call
 NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
 LAN = os.environ.get("QBT_STATS_LAN", "1") != "0"
@@ -112,6 +114,9 @@ CREATE TABLE IF NOT EXISTS uptime_hour(hour INTEGER PRIMARY KEY, connected INTEG
 CREATE TABLE IF NOT EXISTS speed_hour(hour INTEGER PRIMARY KEY, samples INTEGER DEFAULT 0, up_sum INTEGER DEFAULT 0,
   up_max INTEGER DEFAULT 0, dl_sum INTEGER DEFAULT 0, dl_max INTEGER DEFAULT 0, limited INTEGER DEFAULT 0,
   at_limit INTEGER DEFAULT 0, up_limit INTEGER DEFAULT 0);
+-- the same per minute, for zooming into the speed chart; kept for SPEED_MIN_DAYS days
+CREATE TABLE IF NOT EXISTS speed_min(minute INTEGER PRIMARY KEY, secs REAL DEFAULT 0, up_sum REAL DEFAULT 0,
+  dl_sum REAL DEFAULT 0, up_max INTEGER DEFAULT 0, dl_max INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS disk_hour(hour INTEGER PRIMARY KEY, free INTEGER, total INTEGER, path TEXT);
 -- tracker announces seen per poll: working / failing / other (not contacted yet, updating, disabled)
 CREATE TABLE IF NOT EXISTS tracker_hour(hour INTEGER, host TEXT, working INTEGER DEFAULT 0, failing INTEGER DEFAULT 0,
@@ -533,6 +538,8 @@ class Sampler:
         self.qbt = QBT()
         self.lock = threading.Lock()
         self.speed, self.peers = {}, {}   # hour -> running totals
+        self.minutes = {}                 # minute -> running totals (not yet written to the database)
+        self.recent = collections.deque(maxlen=int(900 / SPEED_EVERY) + 1)   # (time, up, down), last ~15 minutes
         self.rid, self.tor = 0, {}        # sync/maindata state: hash -> [connected seeds, connected leechers]
         self.next_peers = 0
 
@@ -557,6 +564,17 @@ class Sampler:
             self.peak(a, "up_max", up, now)
             self.peak(a, "dl_max", dl, now)
             self.peak(a, "tot_max", up + dl, now)
+            m = self.minutes.setdefault(now - now % 60, [0, 0, 0, 0, 0])
+            m[0] += w
+            m[1] += up * w
+            m[2] += dl * w
+            m[3] = max(m[3], up)
+            m[4] = max(m[4], dl)
+            self.recent.append((now, up, dl))
+
+    def pending_minutes(self):
+        with self.lock:
+            return {k: list(v) for k, v in self.minutes.items()}
 
     def sample_peers(self, now):
         d = self.qbt.get("sync/maindata", rid=self.rid)
@@ -580,6 +598,12 @@ class Sampler:
         with self.lock:
             speed, self.speed = self.speed, {}
             peers, self.peers = self.peers, {}
+            minutes, self.minutes = self.minutes, {}
+        con.executemany(
+            "INSERT INTO speed_min VALUES(?,?,?,?,?,?) ON CONFLICT(minute) DO UPDATE SET secs=secs+excluded.secs, "
+            "up_sum=up_sum+excluded.up_sum, dl_sum=dl_sum+excluded.dl_sum, up_max=MAX(up_max, excluded.up_max), "
+            "dl_max=MAX(dl_max, excluded.dl_max)", [(k, *v) for k, v in minutes.items()])
+        con.execute("DELETE FROM speed_min WHERE minute < ?", (int(time.time()) - SPEED_MIN_DAYS * 86400,))
         for hour, a in speed.items():
             con.execute(
                 "INSERT INTO speed_hour(hour, samples, up_sum, up_max, dl_sum, dl_max, limited, at_limit, up_limit, "
@@ -1371,6 +1395,47 @@ def live(qbt):
                           "ratio": t.get("ratio", 0)} for t in act]}
 
 
+SPEED_STEPS = (60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400)
+SAMPLER = None
+
+
+def speed_history(q):
+    """Upload and download speed for the last `span` seconds (up to a year), at most ~400 points.
+    Up to 15 minutes: every sample (1.5 s apart). Up to SPEED_MIN_DAYS days: per-minute data, else per hour.
+    Each point is the average over the time measured in its bucket, with the bucket's peaks; gaps are left out."""
+    now = int(time.time())
+    span = max(60, min(366 * 86400, int(float(q.get("span") or 300))))
+    t0 = now - span
+    if span <= 900 and SAMPLER:
+        with SAMPLER.lock:
+            pts = [{"t": t, "up": u, "down": d} for t, u, d in SAMPLER.recent if t >= t0]
+        return {"now": now, "span": span, "step": SPEED_EVERY, "points": pts}
+    step = next((s for s in SPEED_STEPS if span / s <= 400), SPEED_STEPS[-1])
+    off = time.localtime(now).tm_gmtoff   # buckets of an hour or more start at local round times
+    rows = {}
+    con = db()
+    if span <= SPEED_MIN_DAYS * 86400:
+        src = [tuple(r) for r in con.execute("SELECT minute, secs, up_sum, dl_sum, up_max, dl_max FROM speed_min "
+                                             "WHERE minute >= ?", (t0 - t0 % 60,))]
+        src += [(k, *v) for k, v in (SAMPLER.pending_minutes() if SAMPLER else {}).items()]
+    else:
+        step = max(step, 3600)
+        src = [tuple(r) for r in con.execute("SELECT hour, samples, up_sum, dl_sum, up_max, dl_max FROM speed_hour "
+                                             "WHERE hour >= ?", (t0 - t0 % 3600,))]
+    con.close()
+    for t, secs, us, ds, um, dm in src:
+        b = (t + off) - (t + off) % step - off
+        a = rows.setdefault(b, [0, 0, 0, 0, 0])
+        a[0] += secs or 0
+        a[1] += us or 0
+        a[2] += ds or 0
+        a[3] = max(a[3], um or 0)
+        a[4] = max(a[4], dm or 0)
+    pts = [{"t": b, "up": a[1] / a[0], "down": a[2] / a[0], "up_max": a[3], "down_max": a[4]}
+           for b, a in sorted(rows.items()) if a[0] > 0]
+    return {"now": now, "span": span, "step": step, "points": pts}
+
+
 # ---------------------------------------------------------------- hall of fame
 FAME_UNITS = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}
 
@@ -1603,7 +1668,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, "application/json", (HERE / "world.json").read_bytes(), cache=True)
             routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
-                      "/api/live": lambda: live(SERVER_QBT), "/api/fame": lambda: hall_of_fame(q),
+                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/fame": lambda: hall_of_fame(q),
                       "/api/version": lambda: {"version": __version__}}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
@@ -1660,7 +1725,8 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    sampler = Sampler()
+    global SAMPLER
+    sampler = SAMPLER = Sampler()
     c = Collector(sampler)
     threading.Thread(target=c.run, daemon=True).start()
     threading.Thread(target=sampler.run, daemon=True).start()

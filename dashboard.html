@@ -124,6 +124,8 @@ select, .btn { cursor: pointer; }
 .chart svg { display: block; width: 100%; overflow: visible; }
 .chart .hit.brushable { cursor: crosshair; }
 .chart .brush { fill: var(--up); opacity: .14; }
+.chart .zlabel { position: absolute; top: 4px; right: 12px; font-size: 12px; color: var(--text-secondary); background: var(--surface-1);
+  border: 1px solid var(--border); border-radius: 6px; padding: 2px 8px; pointer-events: none; }
 .tip { position: fixed; z-index: 50; pointer-events: none; background: var(--surface-1); border: 1px solid var(--border);
   border-radius: 8px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0,0,0,.15); white-space: nowrap; display: none; }
 .tip b { display: block; margin-bottom: 3px; }
@@ -149,6 +151,11 @@ th:first-child, td:first-child, th.selc + th, td.selc + td { text-align: left; w
 th.selc, td.selc { width: 30px; min-width: 0 !important; padding-right: 0; text-align: left; }
 tr:last-child td { border-bottom: 0; }
 tr.picked td { background: color-mix(in srgb, var(--up) 8%, transparent); }
+/* By category / By tag: six columns in half a page; headers may wrap so no sideways scrolling is needed */
+.grp-t th { white-space: normal; vertical-align: bottom; }
+.grp-t th, .grp-t td { padding-left: 6px; padding-right: 6px; }
+.grp-t th:first-child, .grp-t td:first-child { min-width: 90px; }
+@media (max-width: 560px) { .grp-t th:nth-child(3), .grp-t td:nth-child(3), .grp-t th:nth-child(5), .grp-t td:nth-child(5) { display: none; } }
 td .cellbar { display: inline-block; height: 8px; border-radius: 0 3px 3px 0; vertical-align: middle; margin-right: 8px; }
 input[type=checkbox] { width: 15px; height: 15px; accent-color: var(--up); vertical-align: middle; cursor: pointer; }
 .empty { color: var(--text-secondary); padding: 12px 0; }
@@ -300,7 +307,7 @@ body.readonly .act-only { display: none !important; }
     </section>
     <section class="card" data-card="ov-transfer" data-title="Transfer over time">
       <h2>Transfer over time</h2>
-      <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span><span><i style="background:var(--down)"></i>Downloaded</span><span class="hint2">Drag across the chart to zoom in</span></div>
+      <div class="legend"><span><i style="background:var(--up)"></i>Uploaded</span><span><i style="background:var(--down)"></i>Downloaded</span><span class="hint2 zoom-hint" data-drag></span></div>
       <div class="chart" id="transfer-chart"></div>
       <details><summary>Show as table</summary><div id="series-table"></div></details>
     </section>
@@ -323,8 +330,8 @@ body.readonly .act-only { display: none !important; }
       <h2>Busiest times <span class="sub">(average upload per hour, by weekday and hour of your local time)</span></h2>
       <div id="heatmap"></div>
     </section>
-    <section class="card half" data-card="ov-cat" data-title="By category"><h2>By category <span class="sub">(click one to filter the page)</span></h2><div id="cat-table"></div></section>
-    <section class="card half" data-card="ov-tag" data-title="By tag"><h2>By tag <span class="sub">(click one to filter the page)</span></h2><div id="tag-table"></div></section>
+    <section class="card half" data-card="ov-cat" data-title="By category"><h2>By category <span class="sub">(click one to filter the page)</span></h2><div id="cat-table" class="grp-t"></div></section>
+    <section class="card half" data-card="ov-tag" data-title="By tag"><h2>By tag <span class="sub">(click one to filter the page)</span></h2><div id="tag-table" class="grp-t"></div></section>
     <section class="card" data-card="ov-summary" data-title="Weekly summary">
       <h2>Weekly summary</h2>
       <p class="sub" style="margin:0 0 10px">Every Monday after 9:00 you get a desktop notification with last week's upload, the change from the week before, the top torrent and country, and how much of the week qBittorrent ran. You'll also get a notification if the download disk is about to fill up.</p>
@@ -343,9 +350,10 @@ body.readonly .act-only { display: none !important; }
         <div class="card tile"><div class="label">Active torrents</div><div class="value" id="lv-n">–</div><div class="delta" id="lv-peers"></div></div>
       </div>
     </section>
-    <section class="card" data-card="lv-chart" data-title="Speed, last 5 minutes">
-      <h2>Speed, last 5 minutes <span class="sub" id="lv-conn"></span></h2>
-      <div class="legend"><span><i style="background:var(--up)"></i>Upload</span><span><i style="background:var(--down)"></i>Download</span></div>
+    <section class="card" data-card="lv-chart" data-title="Speed over time">
+      <div class="ctl"><h2 style="margin:0">Speed, <span id="lv-span">last 5 minutes</span> <span class="sub" id="lv-conn"></span></h2>
+        <div class="seg" id="lv-spans"><button data-w="300">5 min</button><button data-w="3600">1 hour</button><button data-w="86400">1 day</button><button data-w="604800">1 week</button><button data-w="2592000">1 month</button></div></div>
+      <div class="legend"><span><i style="background:var(--up)"></i>Upload</span><span><i style="background:var(--down)"></i>Download</span><span class="hint2 zoom-hint"></span></div>
       <div class="chart" id="lv-chart"></div>
     </section>
     <section class="card" data-card="lv-torrents" data-title="Active torrents">
@@ -560,7 +568,7 @@ function showTip(e, html, wide) {
 const hideTip = () => tip.style.display = "none";
 
 // ---- state (kept in the address, so reloads and bookmarks keep the view)
-const DEF = { tab: "overview", p: "week", f: "", m: "up", dd: "90", q: "", from: "", to: "", d: "", u: "day" };
+const DEF = { tab: "overview", p: "week", f: "", m: "up", dd: "90", q: "", from: "", to: "", d: "", u: "day", lw: "300" };
 const st = { ...DEF };
 const readHash = () => Object.assign(st, DEF, Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
 readHash();
@@ -682,6 +690,36 @@ function brushTo(a, b, hourly) {
   st.p = "custom"; st.from = String(bucketTs(a)); st.to = String(bucketTs(b) + (hourly ? 3600 : 86400));
   setHash(); load();
 }
+// Wheel / pinch on the overview charts: zoom the page's time range around the pointer. While zooming the charts show
+// the part of the current data that's still in view; the new range loads once the wheel rests.
+let zoomRange = null, zoomTimer = 0, ovDraw = null;
+const MIN_ZOOM = 6 * 3600;
+function rangeText(a, b) {
+  const o = b - a <= 2 * 86400 ? { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" } : { day: "numeric", month: "short", year: "numeric" };
+  return new Date(a * 1000).toLocaleString(LOCALE, o) + " – " + new Date(b * 1000).toLocaleString(LOCALE, o);
+}
+function zoomOverview(f, frac) {
+  if (!data) return;
+  const now = Math.floor(Date.now() / 1000), since = Math.min(data.since, data.start), cur = zoomRange || { a: data.start, b: Math.min(now, data.end) };
+  const span = cur.b - cur.a, ns = Math.max(MIN_ZOOM, Math.min(now - since, span * f));
+  if (Math.abs(ns - span) < 1) return;
+  let a = cur.a + (span - ns) * frac, b = a + ns;
+  if (b > now) { a -= b - now; b = now; }
+  if (a < since) { b = Math.min(now, b + since - a); a = since; }
+  zoomRange = { a, b };
+  if (ovDraw) {
+    const crop = list => { const c = list.filter(s => { const t = bucketTs(s.b); return t + (data.hourly ? 3600 : 86400) > a && t < b; }); return c.length >= 2 ? c : list; };
+    ovDraw(crop(data.series), crop(data.speed.series));
+    $$("#transfer-chart, #speed-chart").forEach(el => el.insertAdjacentHTML("beforeend", `<div class="zlabel">${esc(rangeText(a, b))}</div>`));
+  }
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    const z = zoomRange; zoomRange = null;
+    if (z.a <= since + 3600 && z.b >= now - 120) { st.p = "all"; st.from = st.to = ""; }
+    else { st.p = "custom"; st.from = String(Math.floor(z.a / 3600) * 3600); st.to = String(Math.min(now, Math.ceil(z.b / 3600) * 3600)); }
+    setHash(); load();
+  }, 450);
+}
 
 // =========================================================== OVERVIEW
 function renderOverview() {
@@ -695,8 +733,13 @@ function renderOverview() {
   delta("#t-down-d", t.down, P && P.down, bytes);
   $("#t-ratio-d").textContent = P && P.down ? `${(P.up / P.down).toFixed(2)} in ${prevLabel()}` : "";
   delta("#t-n-d", t.n, P && P.n, num);
-  lineChart($("#transfer-chart"), d.series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, { k: "down", c: "var(--down)", n: "Downloaded" }],
-    { hourly: d.hourly, fmt: bytes, area: true, brush: brushTo });
+  ovDraw = (series, spSeries) => {
+    lineChart($("#transfer-chart"), series, [{ k: "up", c: "var(--up)", n: "Uploaded" }, { k: "down", c: "var(--down)", n: "Downloaded" }],
+      { hourly: d.hourly, fmt: bytes, area: true, brush: brushTo, zoom: zoomOverview });
+    lineChart($("#speed-chart"), spSeries, [{ k: "avg", c: "var(--up)", n: "Average" }, { k: "peak", c: "var(--aqua)", n: "Peak" }],
+      { hourly: d.hourly, fmt: speed, height: 170, brush: brushTo, zoom: zoomOverview });
+  };
+  if (!zoomRange) ovDraw(d.series, d.speed.series);
   $("#series-table").innerHTML = table(["Time", "Uploaded", "Downloaded"], d.series.slice().reverse().map(s => [[label(s.b, d.hourly, true), s.b], B(s.up), B(s.down)]));
 
   const sp = d.speed;
@@ -707,7 +750,6 @@ function renderOverview() {
   $("#sp-lim").textContent = sp.limit_now ? speed(sp.limit_now) : "None";
   $("#sp-lim-sub").textContent = sp.limit_now && sp.at_limit_share != null ? `at the limit ${Math.round(sp.at_limit_share * 100)}% of the time it was on`
     : sp.limit_now ? "" : "no limit set, so demand decides your speed";
-  lineChart($("#speed-chart"), sp.series, [{ k: "avg", c: "var(--up)", n: "Average" }, { k: "peak", c: "var(--aqua)", n: "Peak" }], { hourly: d.hourly, fmt: speed, height: 170, brush: brushTo });
 
   const r = d.records, rec = [];
   const when = (t, o) => new Date(t * 1000).toLocaleString(LOCALE, o);
@@ -779,9 +821,10 @@ async function pollLive() {
     if (!r.ok) throw (await r.json().catch(() => ({}))).error || "";
     liveData = { ...(await r.json()), ok: true };
     const last = liveHist[liveHist.length - 1];
-    if (last && liveData.now - last.b > 10) liveHist.length = 0;   // a gap (tab was hidden): start a new line
-    liveHist.push({ b: liveData.now, up: liveData.up, down: liveData.down });
-    while (liveHist.length > 150) liveHist.shift();
+    if (last && liveData.now - last.t > 10) liveHist.length = 0;   // a gap (tab was hidden): start a new line
+    liveHist.push({ t: liveData.now, up: liveData.up, down: liveData.down });
+    while (liveHist.length > 450) liveHist.shift();
+    if (!speedHist || speedHist.span !== liveSpan() || Date.now() - speedHist.at > 60000) loadSpeedHist();
   } catch (e) { liveData = { ...(liveData || { torrents: [] }), ok: false, error: typeof e === "string" ? e : "" }; }
   renderLive(); restoreSorts(); updateActionBar();
 }
@@ -798,14 +841,58 @@ function renderLive() {
   $("#lv-n").textContent = num(L.torrents.length);
   $("#lv-peers").textContent = `${plural(L.peers, "peer")} connected · ${num(L.dht)} DHT nodes`;
   $("#lv-conn").textContent = L.status ? "· " + (CONN[L.status] || L.status) : "";
-  const tfmt = (b, long) => new Date(b * 1000).toLocaleTimeString(LOCALE, long ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
-  lineChart($("#lv-chart"), liveHist, [{ k: "up", c: "var(--up)", n: "Upload" }, { k: "down", c: "var(--down)", n: "Download" }],
-    { fmt: speed, area: true, height: 200, labelFn: tfmt });
+  drawLiveChart();
   const ts = L.torrents.filter(matchesSearch).sort((a, b) => b.up - a.up), anyDown = ts.some(t => t.down > 0);
   $("#lv-table").innerHTML = ts.length ? table(["Name", "Upload", ...(anyDown ? ["Download"] : []), "Seeds / leechers connected", "Ratio"],
     ts.map(t => [[nameCell(t), t.name], [speed(t.up), t.up], ...(anyDown ? [[speed(t.down), t.down]] : []), [`${num(t.seeds)} / ${num(t.leeches)}`, t.leeches], [(t.ratio || 0).toFixed(2), t.ratio || 0]]), { limit: 30 })
     : `<div class="empty">${L.ok ? "Nothing is transferring right now." : ""}</div>`;
 }
+
+// The speed chart: the last 5 minutes up to a year. Older points come from /api/speed (every sample for up to
+// 15 minutes, then per minute or per hour), the newest from the 2-second polls above.
+let speedHist = null, speedReq = 0, liveZoomTimer = 0;
+const liveSpan = () => Math.max(60, Math.min(366 * 86400, +st.lw || 300));
+async function loadSpeedHist() {
+  const span = liveSpan(), id = ++speedReq;
+  try {
+    const r = await fetch("/api/speed?span=" + span);
+    if (!r.ok || id !== speedReq) return;
+    speedHist = { ...(await r.json()), span, at: Date.now() };
+    drawLiveChart();
+  } catch {}
+}
+function spanText(w) {
+  if (w < 3600) return plural(Math.round(w / 60), "minute");
+  if (w < 2 * 86400) { const h = w / 3600; return plural(h < 10 ? Math.round(h * 2) / 2 : Math.round(h), "hour"); }
+  const d = w / 86400; return d >= 28 && d <= 31.5 ? "month" : plural(d < 10 ? Math.round(d * 2) / 2 : Math.round(d), "day");
+}
+function drawLiveChart() {
+  const w = liveSpan(), t1 = liveData && liveData.now || Date.now() / 1000, t0 = t1 - w;
+  const txt = spanText(w);
+  $("#lv-span").textContent = "last " + txt.replace(/^1 /, "");
+  pressed("#lv-spans", "w", String(w));
+  const h = speedHist && speedHist.span === w ? speedHist : null, step = h ? h.step : 2;
+  const pts = (h ? h.points : []).filter(p => p.t + step > t0);
+  const lastT = pts.length ? pts[pts.length - 1].t + Math.max(step, 2) : -1;
+  liveHist.forEach(p => { if (p.t >= lastT && p.t > t0) pts.push(p); });
+  const long = w > 86400;
+  const lab = (t, tip, ts) => {
+    const d = new Date(t * 1000);
+    if (!tip) return ts >= 86400 || (d.getHours() === 0 && d.getMinutes() === 0 && ts >= 3600) ? d.toLocaleDateString(LOCALE, { day: "numeric", month: "short" })
+      : d.toLocaleTimeString(LOCALE, ts < 60 ? { hour: "2-digit", minute: "2-digit", second: "2-digit" } : { hour: "2-digit", minute: "2-digit" });
+    const o = { hour: "2-digit", minute: "2-digit", ...(step < 60 ? { second: "2-digit" } : {}), ...(long ? { weekday: "short", day: "numeric", month: "short" } : {}) };
+    return d.toLocaleString(LOCALE, o) + (step >= 60 ? "–" + new Date((t + step) * 1000).toLocaleTimeString(LOCALE, { hour: "2-digit", minute: "2-digit" }) : "");
+  };
+  lineChart($("#lv-chart"), pts, [{ k: "up", c: "var(--up)", n: step >= 60 ? "Upload (average)" : "Upload" }, { k: "down", c: "var(--down)", n: step >= 60 ? "Download (average)" : "Download" }],
+    { fmt: speed, area: true, height: 200, labelFn: lab, time: { t0, t1, gap: Math.max(10, step * 2.5) }, zoom: zoomLive,
+      tipExtra: p => p.up_max != null ? `<div class="sub" style="margin-top:4px">Fastest moment: ↑ ${speed(p.up_max)} · ↓ ${speed(p.down_max)}</div>` : "" });
+}
+function setLiveSpan(w) {
+  st.lw = String(Math.round(w)); setHash(); drawLiveChart();
+  clearTimeout(liveZoomTimer); liveZoomTimer = setTimeout(loadSpeedHist, 250);
+}
+// the chart always ends now, so zooming only changes how far back it reaches
+const zoomLive = f => setLiveSpan(Math.max(60, Math.min(366 * 86400, liveSpan() * f)));
 
 // =========================================================== MAP
 const RAMP_LIGHT = ["#cce3fd", "#9dc8f7", "#6aabf1", "#338ced", "#2370cd", "#1757ac", "#0e3d7e"];
@@ -1553,26 +1640,39 @@ function niceStep(span, fmt) {  // ~4 gridlines at round numbers of the unit the
   const raw = span / mag / 4, p10 = Math.pow(10, Math.floor(Math.log10(raw)));
   return [1, 2, 2.5, 5, 10].map(s => s * p10).find(s => s >= raw) * mag;
 }
-// o: hourly, fmt, area, height, minZero, labelFn(b, long), brush(fromBucket, toBucket, hourly) = drag to pick a range
+// o: hourly, fmt, area, height, minZero, labelFn(b, long), brush(fromBucket, toBucket, hourly) = drag to pick a range,
+//    time: { t0, t1, gap } = place points by their `t` (unix seconds) instead of evenly, breaking the line at gaps,
+//    tipExtra(point) = more tooltip lines, zoom(factor, frac) = mouse wheel / pinch (factor > 1 shows more time)
+const TIME_STEPS = [10, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 60 * 86400];
 function lineChart(el, series, lines, o) {
   const H = o.height || 230, L = 70, R = 12, T = 10, Bm = 26, n = series.length;
+  attachZoom(el, o.zoom);
   if (!n) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
   const lab = o.labelFn || ((b, long) => label(b, o.hourly, long));
   el.innerHTML = `<svg style="height:${H}px"></svg>`;
-  const svg = el.querySelector("svg"), W = el.clientWidth || 900;
+  const svg = el.querySelector("svg"), W = el.clientWidth || 900, tm = o.time;
   const vals = series.flatMap(s => lines.map(l => s[l.k] || 0));
   let lo = 0, hi = Math.max(1, ...vals);
   if (o.minZero === false) { lo = Math.min(...vals); const pad = (hi - lo) * 0.2 || hi * 0.01; lo = Math.max(0, lo - pad); hi += pad; }
   const step = niceStep(hi - lo, o.fmt), base = Math.floor(lo / step) * step, top = Math.ceil(hi / step) * step;
-  const x = i => L + (n <= 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1)), y = v => T + (H - T - Bm) * (1 - (v - base) / (top - base || 1));
+  const xt = t => L + (t - tm.t0) / (tm.t1 - tm.t0 || 1) * (W - L - R);
+  const x = tm ? i => xt(series[i].t) : i => L + (n <= 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1));
+  const y = v => T + (H - T - Bm) * (1 - (v - base) / (top - base || 1));
   let g = "";
   for (let k = 0; base + k * step <= top * 1.0001 && k < 12; k++) { const v = base + k * step;
     g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${o.fmt(v)}</text>`; }
-  const every = Math.ceil(n / 8);
-  series.forEach((s, i) => { if (i % every === 0) g += `<text x="${x(i)}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${lab(s.b)}</text>`; });
-  const path = k => series.map((s, i) => (i ? "L" : "M") + x(i).toFixed(1) + "," + y(s[k] || 0).toFixed(1)).join("");
+  const tick = (px, txt) => g += `<text x="${px}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${txt}</text>`;
+  if (tm) {   // ticks at round local times: every 5 minutes, 6 hours, midnight, ...
+    const k = Math.max(4, Math.min(8, Math.floor((W - L - R) / 95))), off = -new Date(tm.t1 * 1000).getTimezoneOffset() * 60;
+    const ts = TIME_STEPS.find(v => (tm.t1 - tm.t0) / v <= k) || TIME_STEPS[TIME_STEPS.length - 1];
+    for (let t = Math.ceil((tm.t0 + off) / ts) * ts - off; t <= tm.t1; t += ts) if (xt(t) > L + 15 && xt(t) < W - R - 15) tick(xt(t), lab(t, false, ts));
+  }
+  else { const every = Math.ceil(n / 8); series.forEach((s, i) => { if (i % every === 0) tick(x(i), lab(s.b)); }); }
+  const brk = i => tm && i > 0 && series[i].t - series[i - 1].t > tm.gap;   // computer asleep or qBittorrent closed
+  const path = k => series.map((s, i) => (!i || brk(i) ? "M" : "L") + x(i).toFixed(1) + "," + y(s[k] || 0).toFixed(1)).join("");
+  const runs = () => { const r = []; let a = 0; for (let i = 1; i <= n; i++) if (i === n || brk(i)) { r.push([a, i - 1]); a = i; } return r; };
   lines.slice().reverse().forEach(l => {
-    if (o.area) g += `<path d="${path(l.k)}L${x(n - 1)},${y(base)}L${x(0)},${y(base)}Z" fill="${l.c}" opacity=".10"/>`;
+    if (o.area) runs().forEach(([a, b]) => g += `<path d="${series.slice(a, b + 1).map((s, j) => (j ? "L" : "M") + x(a + j).toFixed(1) + "," + y(s[l.k] || 0).toFixed(1)).join("")}L${x(b)},${y(base)}L${x(a)},${y(base)}Z" fill="${l.c}" opacity=".10"/>`);
     g += `<path d="${path(l.k)}" fill="none" stroke="${l.c}" stroke-width="2" stroke-linejoin="round"/>`;
     if (n === 1) g += `<circle cx="${x(0)}" cy="${y(series[0][l.k] || 0)}" r="4" fill="${l.c}"/>`;
   });
@@ -1584,6 +1684,9 @@ function lineChart(el, series, lines, o) {
   svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.innerHTML = g;
   const hit = svg.querySelector(".hit"), xh = svg.querySelector(".xh"), dots = lines.map((_, j) => svg.querySelector(".dot" + j)), br = svg.querySelector(".brush");
   const idx = e => { const r = svg.getBoundingClientRect(), px = (e.clientX - r.left) * W / r.width;
+    if (tm) { const t = tm.t0 + (px - L) / (W - L - R) * (tm.t1 - tm.t0); let i = 0, j = n - 1;
+      while (j - i > 1) { const m = (i + j) >> 1; series[m].t < t ? i = m : j = m; }
+      return Math.abs(series[i].t - t) <= Math.abs(series[j].t - t) ? i : j; }
     return Math.max(0, Math.min(n - 1, Math.round((px - L) / ((W - L - R) / Math.max(1, n - 1))))); };
   let b0 = null;
   hit.onmousemove = e => {
@@ -1591,7 +1694,8 @@ function lineChart(el, series, lines, o) {
     xh.setAttribute("x1", x(i)); xh.setAttribute("x2", x(i)); xh.setAttribute("visibility", "visible");
     dots.forEach((d, j) => { d.setAttribute("cx", x(i)); d.setAttribute("cy", y(s[lines[j].k] || 0)); d.setAttribute("visibility", "visible"); });
     if (b0 != null) { const a = Math.min(b0, i), c = Math.max(b0, i); br.setAttribute("x", x(a)); br.setAttribute("width", Math.max(2, x(c) - x(a))); br.setAttribute("visibility", "visible"); }
-    showTip(e, `<b>${lab(s.b, true)}</b>` + lines.map(l => `<div><i style="background:${l.c}"></i>${l.n}: ${o.fmt(s[l.k] || 0)}</div>`).join("") +
+    showTip(e, `<b>${lab(tm ? s.t : s.b, true)}</b>` + lines.map(l => `<div><i style="background:${l.c}"></i>${l.n}: ${o.fmt(s[l.k] || 0)}</div>`).join("") +
+      (o.tipExtra ? o.tipExtra(s) : "") +
       (b0 != null ? `<div class="sub" style="margin-top:4px">Release to show ${esc(lab(series[Math.min(b0, i)].b, true))} – ${esc(lab(series[Math.max(b0, i)].b, true))}</div>` : ""));
   };
   hit.onmouseleave = () => { xh.setAttribute("visibility", "hidden"); dots.forEach(d => d.setAttribute("visibility", "hidden")); hideTip();
@@ -1605,6 +1709,32 @@ function lineChart(el, series, lines, o) {
       if (c > a) { hideTip(); o.brush(series[a].b, series[c].b, o.hourly); }
     };
   }
+}
+
+// Zoom with the mouse wheel (or a trackpad pinch, which browsers send as a wheel with ctrlKey) and with two fingers on
+// touch screens. zoom(factor, frac): factor > 1 = show more time, frac = where the pointer is (0 left, 1 right).
+// A wheel that arrives while the page is still scrolling scrolls on, so scrolling past a chart doesn't zoom it.
+let lastScroll = 0;
+addEventListener("scroll", () => lastScroll = performance.now(), { passive: true });
+function attachZoom(el, zoom) {
+  el._zoom = zoom;   // listeners are added once per chart; each redraw only swaps the callback
+  if (el._zoomReady) return;
+  el._zoomReady = true;
+  const frac = cx => { const r = el.getBoundingClientRect(), L = 70, R = 12;
+    return Math.max(0, Math.min(1, (cx - r.left - L) / Math.max(1, r.width - L - R))); };
+  el.addEventListener("wheel", e => {
+    if (!el._zoom || (!e.ctrlKey && (performance.now() - lastScroll < 400 || Math.abs(e.deltaX) > Math.abs(e.deltaY)))) return;
+    e.preventDefault(); hideTip();
+    const dy = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaMode === 2 ? e.deltaY * 400 : e.deltaY;
+    el._zoom(Math.exp(Math.max(-1, Math.min(1, dy * (e.ctrlKey ? 0.01 : 0.002)))), frac(e.clientX));
+  }, { passive: false });
+  let pinch = null;
+  const dist = t => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY) || 1;
+  el.addEventListener("touchstart", e => { if (el._zoom && e.touches.length === 2) { e.preventDefault(); hideTip();
+    pinch = { d: dist(e.touches), f: frac((e.touches[0].clientX + e.touches[1].clientX) / 2) }; } }, { passive: false });
+  el.addEventListener("touchmove", e => { if (pinch && el._zoom && e.touches.length === 2) { e.preventDefault();
+    const d = dist(e.touches); el._zoom(pinch.d / d, pinch.f); pinch.d = d; } }, { passive: false });
+  el.addEventListener("touchend", e => { if (e.touches.length < 2) pinch = null; });
 }
 
 // =========================================================== events
@@ -1626,6 +1756,7 @@ onBtn("#periods", d => {
 });
 onBtn("#map-metric", d => { st.m = d.m; renderMap(); });
 onBtn("#fame-unit", d => { st.u = d.u; renderFame(); });
+onBtn("#lv-spans", d => setLiveSpan(+d.w));
 $("#theme").onchange = e => {
   try { localStorage.setItem("qbt-stats-theme", e.target.value); } catch {}
   applyTheme(); if (data) render();
@@ -1726,6 +1857,8 @@ addEventListener("hashchange", () => {
 addEventListener("resize", () => { clearTimeout(window._r); window._r = setTimeout(() => data && render(), 200); });
 document.addEventListener("visibilitychange", () => { if (!document.hidden) { startLive(); if (data && Date.now() / 1000 - data.now > 60) load(); } });
 
+document.querySelectorAll(".zoom-hint").forEach(el => el.textContent = matchMedia("(pointer: coarse)").matches ? "Pinch to zoom"
+  : el.dataset.drag != null ? "Scroll to zoom, drag to pick a range" : "Scroll to zoom");
 applyTheme();
 easterEgg();
 initFame();

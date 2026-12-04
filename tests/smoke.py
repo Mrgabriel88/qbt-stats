@@ -48,6 +48,7 @@ def main():
                 "version": json.loads(get("/api/version")[1])["version"],
                 "stats": "can_act" in json.loads(get("/api/stats?period=week")[1]),
                 "fame": get("/api/fame?unit=day")[0] == 200,
+                "speed history": all("points" in json.loads(get(f"/api/speed?span={w}")[1]) for w in (300, 86400, 400 * 86400)),
                 "live without qBittorrent is 502": get("/api/live")[0] == 502,
                 "foreign host refused": get("/", host=f"evil.example:{PORT}")[0] == 403,
                 "database created": (Path(d) / "stats.db").exists(),
