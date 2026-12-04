@@ -7,8 +7,10 @@
     python3 install.py --guided        step by step: checks qBittorrent and asks about its login
     python3 install.py --settings-only --api-key   only save settings (Homebrew and Docker installs)
 
-macOS: a launchd agent.  Linux: a systemd user service.  Windows: a Task Scheduler task at logon.
-Run it as yourself, not as root / administrator. Only the Python standard library is needed.
+macOS: a launchd agent.  Linux: a systemd user service.  Windows: a Task Scheduler task at logon, or, where
+Windows allows that only to administrators, an entry in the user's own startup list (the registry's Run key).
+Run it as yourself, not with sudo. On Windows, "Run as administrator" from your own account is fine and lets
+the scheduled task be created. Only the Python standard library is needed.
 """
 import argparse
 import getpass
@@ -148,7 +150,25 @@ def linux_uninstall(name, quiet=False):
         print(f"no systemd user service {name} found")
 
 
-# ---------------------------------------------------------------- Windows: Task Scheduler
+# ---------------------------------------------------------------- Windows: Task Scheduler, or the Run key
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+
+
+def win_run_key(name, command=None):
+    """Start at logon through this user's Run key, which needs no administrator rights.
+    command None: remove the entry; returns whether there was one."""
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as k:
+        if command is None:
+            try:
+                winreg.DeleteValue(k, name)
+                return True
+            except FileNotFoundError:
+                return False
+        winreg.SetValueEx(k, name, 0, winreg.REG_SZ, command)
+        return True
+
+
 def win_install(name, script, env, ddir):
     # Task Scheduler can't set environment variables, so a small launcher sets them, sends the
     # output to a log file (pythonw has no console) and starts the service.
@@ -166,8 +186,16 @@ def win_install(name, script, env, ddir):
     if not pyw.exists():
         pyw = Path(sys.executable)
     win_uninstall(name, quiet=True)
-    run(["schtasks", "/Create", "/TN", name, "/SC", "ONLOGON", "/RL", "LIMITED", "/F",
-         "/TR", f'"{pyw}" "{launcher}"'])
+    command = f'"{pyw}" "{launcher}"'
+    r = run(["schtasks", "/Create", "/TN", name, "/SC", "ONLOGON", "/RL", "LIMITED", "/F", "/TR", command], check=False)
+    if r.returncode:
+        # Many Windows setups let only administrators create a task that starts at logon ("Access is denied").
+        # The user's own startup list needs no such rights; it just doesn't restart qbt-stats after a crash.
+        win_run_key(name, command)
+        flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+        subprocess.Popen([str(pyw), str(launcher)], cwd=str(ddir), creationflags=flags, close_fds=True,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return f"starts when you log in, from your startup list (Windows didn't allow a scheduled task; log: {log})"
     # the task gives up after 3 days by default; a service should run until logoff
     run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
          f"$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -RestartCount 999 "
@@ -180,13 +208,17 @@ def win_install(name, script, env, ddir):
 def win_uninstall(name, quiet=False):
     run(["schtasks", "/End", "/TN", name], check=False)
     r = run(["schtasks", "/Delete", "/TN", name, "/F"], check=False)
+    try:
+        had_key = win_run_key(name, None)
+    except OSError:
+        had_key = False
     # the running pythonw may outlive the task; stop the one running our launcher
     run(["powershell", "-NoProfile", "-NonInteractive", "-Command",
          "Get-CimInstance Win32_Process -Filter \"Name='pythonw.exe'\" | "
          f"Where-Object {{ $_.CommandLine -like '*{name}-launcher.pyw*' }} | "
          "ForEach-Object { Stop-Process -Id $_.ProcessId -Force }"], check=False)
-    if r.returncode and not quiet:
-        print(f"no scheduled task {name} found")
+    if r.returncode and not had_key and not quiet:
+        print(f"no scheduled task or startup entry {name} found")
 
 
 def port_ok(port):

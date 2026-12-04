@@ -80,6 +80,9 @@ Details for each option follow [below](#install).
 
 1. Download `qbt-stats-<version>.zip` from the [latest release](https://github.com/Mrgabriel88/qbt-stats/releases/latest) and unzip it.
 2. Open **`Install qbt-stats.command`** (macOS) or **`Install qbt-stats.bat`** (Windows).
+   - **Windows:** right-click **`Install qbt-stats.bat`** and choose **Run as administrator**. qbt-stats then
+     starts as a scheduled task, which also restarts it if it ever crashes. Without administrator rights it
+     still installs: it then starts from your startup list when you log in.
 3. A window checks that qBittorrent answers. If qBittorrent asks for a login, the window lets you choose:
    - tick "Bypass authentication for clients on localhost" in qBittorrent;
    - paste an API key;
@@ -138,7 +141,7 @@ cd qbt-stats
 python3 install.py
 ```
 
-Then open **http://localhost:8899**. On Windows, use `py install.py`.
+Then open **http://localhost:8899**. On Windows, use `py install.py`, best in a terminal opened with **Run as administrator** (see the double-click installer above).
 
 The installer copies the program to your data folder and starts it automatically when you log in:
 
@@ -146,7 +149,7 @@ The installer copies the program to your data folder and starts it automatically
 |---|---|---|---|
 | macOS | launchd agent `local.qbt-stats` | `~/Library/Application Support/qbt-stats` | `~/Library/Logs/qbt-stats.log` |
 | Linux | systemd user service `qbt-stats` | `~/.local/share/qbt-stats` | `journalctl --user -u qbt-stats` |
-| Windows | scheduled task `qbt-stats` (at logon) | `%LOCALAPPDATA%\qbt-stats` | `qbt-stats.log` in the data folder |
+| Windows | scheduled task `qbt-stats` (at logon), or a `qbt-stats` entry in your startup list when Windows allows that task only to administrators | `%LOCALAPPDATA%\qbt-stats` | `qbt-stats.log` in the data folder |
 
 Installer options:
 
@@ -264,7 +267,7 @@ The project was developed and is used daily on **macOS**.
 
 GitHub Actions tests every change on real machines:
 - **Linux, macOS and Windows:** the service starts, answers and guards itself.
-- **Windows:** the installer sets up the scheduled task and removes it again.
+- **Windows:** the installer sets up the scheduled task (or the startup-list entry) and removes it again.
 - **Docker:** the image builds and starts.
 
 Notifications on Linux and Windows haven't been tested yet. Bug reports are welcome.
