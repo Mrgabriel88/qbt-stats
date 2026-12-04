@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Installing on Windows** stopped with *Access is denied* (*Zugriff verweigert*) on computers where only administrators may create a task that starts at login. The installer now adds qbt-stats to your own startup list instead, which needs no administrator rights, and starts it right away.
+
 ## 0.3.0
 
 Released December 4, 2026.

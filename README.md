@@ -146,7 +146,7 @@ The installer copies the program to your data folder and starts it automatically
 |---|---|---|---|
 | macOS | launchd agent `local.qbt-stats` | `~/Library/Application Support/qbt-stats` | `~/Library/Logs/qbt-stats.log` |
 | Linux | systemd user service `qbt-stats` | `~/.local/share/qbt-stats` | `journalctl --user -u qbt-stats` |
-| Windows | scheduled task `qbt-stats` (at logon) | `%LOCALAPPDATA%\qbt-stats` | `qbt-stats.log` in the data folder |
+| Windows | scheduled task `qbt-stats` (at logon), or a `qbt-stats` entry in your startup list when Windows allows that task only to administrators | `%LOCALAPPDATA%\qbt-stats` | `qbt-stats.log` in the data folder |
 
 Installer options:
 
@@ -264,7 +264,7 @@ The project was developed and is used daily on **macOS**.
 
 GitHub Actions tests every change on real machines:
 - **Linux, macOS and Windows:** the service starts, answers and guards itself.
-- **Windows:** the installer sets up the scheduled task and removes it again.
+- **Windows:** the installer sets up the scheduled task (or the startup-list entry) and removes it again.
 - **Docker:** the image builds and starts.
 
 Notifications on Linux and Windows haven't been tested yet. Bug reports are welcome.

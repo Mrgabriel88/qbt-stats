@@ -111,7 +111,8 @@ user confirms that, since it can't be undone.
 - **Logs:** macOS `~/Library/Logs/qbt-stats.log`; Linux `journalctl --user -u qbt-stats -n 50`;
   Windows `%LOCALAPPDATA%\qbt-stats\qbt-stats.log`; Docker `docker logs qbt-stats`.
 - **Service state:** macOS `launchctl print gui/$(id -u)/local.qbt-stats`; Linux
-  `systemctl --user status qbt-stats`; Windows `schtasks /Query /TN qbt-stats`.
+  `systemctl --user status qbt-stats`; Windows `schtasks /Query /TN qbt-stats`, or, when Windows refused that task, the `qbt-stats` value under
+  `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
 - **"qBittorrent rejected the API key"** or **"asks for a login"** in the page: the key was renewed or
   mistyped, or the localhost bypass was turned off. Have the user run the installer with `--api-key` again.
 - **Port 8899 taken** (the installer says so; on QNAP NAS boxes RTRR uses it): install with `--port 8900`.
