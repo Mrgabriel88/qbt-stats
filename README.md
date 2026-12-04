@@ -1,6 +1,6 @@
 # qbt-stats
 
-![version 0.2](https://img.shields.io/badge/version-0.2-257de0) ![license MIT](https://img.shields.io/badge/license-MIT-338ced) ![macOS · Linux · Windows · Docker](https://img.shields.io/badge/runs_on-macOS_·_Linux_·_Windows_·_Docker-555)
+[![latest version](https://img.shields.io/github/v/release/Mrgabriel88/qbt-stats?label=version&color=257de0)](https://github.com/Mrgabriel88/qbt-stats/releases/latest) ![license MIT](https://img.shields.io/badge/license-MIT-338ced) ![macOS · Linux · Windows · Docker](https://img.shields.io/badge/runs_on-macOS_·_Linux_·_Windows_·_Docker-555)
 
 A small background service that records your [qBittorrent](https://www.qbittorrent.org/) traffic and shows it on a local dashboard. It covers daily, weekly, monthly and yearly statistics, a world map of your peers, ISPs and VPNs, and a hall of fame of your best days.
 
