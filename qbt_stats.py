@@ -23,7 +23,7 @@ ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNe
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
-__version__ = "0.1.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+__version__ = "0.2.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
 STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
 
 import bisect
