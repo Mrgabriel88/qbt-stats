@@ -292,6 +292,17 @@ QBT_STATS_DIR=/tmp/qbt-demo QBT_STATS_PORT=8897 QBT_URL=http://127.0.0.1:18080 Q
 
 Then open http://localhost:8897. All torrents in it are freely shareable files, such as Linux images and open movies, and all traffic is invented. Dates and numbers are in British English (24-hour clock); add `?lang=en-US` or another language to the address (e.g. `http://localhost:8897/?lang=de-CH`) to show them differently.
 
+## Roadmap
+
+Planned, roughly in this order. 👍 an issue to show it matters to you.
+
+- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)).
+- **Share limits**: set qBittorrent's ratio limit per torrent, or from your ratio goals per category ([#7](https://github.com/Mrgabriel88/qbt-stats/issues/7)).
+- **Notifications on your phone** through ntfy, Telegram or Discord: alerts, data cap warnings and the weekly summary when you're away from the computer.
+- **Share your recap as an image**: save the Hall of Fame recap of a year or month as a picture to post.
+
+Ideas and requests are welcome as [issues](https://github.com/Mrgabriel88/qbt-stats/issues).
+
 ## Contributing
 
 Bug reports, Windows and Linux test results, and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
