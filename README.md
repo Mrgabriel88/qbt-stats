@@ -124,6 +124,8 @@ On Claude Code versions before 2.1.275, use these two steps instead:
 
 Then ask: **"Install qbt-stats"**. Later you can say things like *"update qbt-stats"*, *"set up qbt-stats in Docker"* or *"my iPad can't open the qbt-stats dashboard"*.
 
+**Updating with Claude Code:** ask *"Update qbt-stats"* (or *"Is there a new version of qbt-stats?"*). Claude compares the version you run with the newest release on GitHub and updates it the way it was installed: the installer, Homebrew or Docker. Your statistics and settings are kept. If the plugin itself is older than the newest release, Claude asks before downloading the release from this repository. To bring the plugin's own instructions up to date too, run `claude plugin marketplace update qbt-stats` and `claude plugin update qbt-stats@qbt-stats` in a terminal, then restart Claude Code.
+
 In the Claude desktop app, the same works in the **Code** tab.
 
 Claude never asks for your qBittorrent password. If the Web UI needs a login, Claude gives you the installer command to run in your own terminal, where the password is entered hidden.
