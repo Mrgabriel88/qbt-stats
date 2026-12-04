@@ -51,6 +51,34 @@ When it says `Installed`, check `curl -s -o /dev/null -w "%{http_code}" http://l
 then tell the user to open http://localhost:8899. The first ISP database download takes a minute; charts fill
 in as data is recorded (every 30 seconds).
 
+## Update to the newest version
+
+When the user asks to update qbt-stats, or whether there's a new version:
+
+1. **What runs now:** `curl -s http://localhost:8899/api/version` (another port if they installed with `--port`;
+   the page shows the version next to its title too). Also note how it was installed: Homebrew if
+   `brew list qbt-stats` succeeds, Docker if `docker ps --filter name=qbt-stats -q` prints an ID, otherwise
+   `install.py` (directly, from a git clone, from this plugin or with the double-click installer).
+2. **The newest version:** `curl -s https://api.github.com/repos/Mrgabriel88/qbt-stats/releases/latest`
+   gives `tag_name` (e.g. `v0.3.0`) and `body`, the release notes. If the running version is the same, say
+   it's up to date and stop.
+3. **Update it the way it was installed:**
+   - **Homebrew:** `brew update && brew upgrade qbt-stats`. Homebrew restarts the service.
+   - **Docker:** in the folder with the user's `docker-compose.yml`: `docker compose pull && docker compose up -d`
+     (or `docker compose up -d --build` if it builds from a clone: run `git pull` there first).
+   - **A git clone:** `git pull` in it, then `python3 install.py` there.
+   - **Otherwise:** read `__version__` in `ROOT/qbt_stats.py`. If it's the newest version, run
+     `python3 "ROOT/install.py"` (step 2 above). If it's older, this plugin's files are out of date: tell the user
+     which version you'll download, from where, and ask before downloading. Then put the release's
+     `qbt-stats-<version>.tar.gz` (Windows: the `.zip`) from
+     `https://github.com/Mrgabriel88/qbt-stats/releases/download/v<version>/` into a new empty temporary folder,
+     unpack it there, and run `python3 "<that folder>/qbt-stats-<version>/install.py"`. Only ever download from
+     that address. Mention that `claude plugin update qbt-stats@qbt-stats` (after
+     `claude plugin marketplace update qbt-stats`) also brings these instructions up to date, effective after a
+     restart of Claude Code.
+   Updating keeps the statistics and the settings; don't pass options the user didn't ask to change.
+4. **Check:** `/api/version` shows the new version. Summarize what's new from the release notes in a few lines.
+
 ## Installed with Homebrew or the double-click installer?
 
 - Homebrew (`brew list qbt-stats` succeeds): update with `brew upgrade qbt-stats`; change settings with
