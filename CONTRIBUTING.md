@@ -1,0 +1,86 @@
+# Contributing to qbt-stats
+
+Thanks for helping! This page covers how to run it, test it, and get a change into `main`.
+
+## How changes reach `main`
+
+`main` only changes through **pull requests**, and only after CI passes:
+
+1. Make a branch: `git switch -c fix-windows-toast`.
+2. Commit and push it: `git push -u origin fix-windows-toast`.
+3. Open a pull request on GitHub (or `gh pr create`).
+4. CI then tests it on Linux, macOS and Windows. When it's green and the change looks good, it can be merged.
+
+Small, focused pull requests are easiest to review. For bigger ideas, open an issue first so we can talk about them.
+
+## The code
+
+| File | What it is |
+|---|---|
+| `qbt_stats.py` | the whole service: collector, database, web server (Python standard library only) |
+| `dashboard.html` | the whole page: HTML, CSS and JavaScript in one file, no build step |
+| `install.py` | installer for launchd (macOS), systemd (Linux) and Task Scheduler (Windows) |
+| `installers/` | the double-click `.command` and `.bat` files that ship in the release zip |
+| `world.json` | the map, made by `scripts/build_world.py` |
+| `tests/smoke.py` | starts the service without qBittorrent and checks it answers |
+| `scripts/demo_data.py`, `scripts/fake_qbittorrent.py` | made-up data and a pretend qBittorrent, for trying things and for screenshots |
+| `packaging/qbt-stats.rb` | Homebrew formula template |
+| `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) |
+| `.claude-plugin/`, `skills/` | the Claude Code plugin |
+
+Please keep it dependency-free: Python 3.9+ standard library only, and plain JavaScript in the page.
+
+## Running it while you work
+
+Don't touch your installed copy: run a second one from the repository on another port with its own data folder.
+
+With made-up data (no qBittorrent needed):
+
+```bash
+python scripts/demo_data.py demo-data
+python scripts/fake_qbittorrent.py demo-data          # in a second terminal
+```
+
+Then, in a third terminal (on Windows, set the variables with `set NAME=value` first):
+
+```bash
+QBT_STATS_DIR=demo-data QBT_STATS_PORT=8897 QBT_URL=http://127.0.0.1:18080 QBT_STATS_NOTIFY=0 python qbt_stats.py
+```
+
+Open http://localhost:8897. To use your real qBittorrent instead, leave out `QBT_URL` and point `QBT_STATS_DIR` at an empty folder.
+
+`dashboard.html` is read on every page load, so a browser reload shows your changes. Changes to `qbt_stats.py` need a restart.
+
+Tests:
+
+```bash
+python tests/smoke.py
+```
+
+## Testing on Windows
+
+Windows support is the least tried part, so this is especially welcome. Things to check:
+
+- **Double-click installer:** unzip a release, run `Install qbt-stats.bat`, and try every branch: no login, API key, user name and password, and qBittorrent not running.
+- **Service:** after a restart or logoff/logon, it should come back (Task Scheduler task `qbt-stats`). The log is in `%LOCALAPPDATA%\qbt-stats\qbt-stats.log`.
+- **Notifications:** at the bottom of the Overview tab, "Send this week's summary now" should show a Windows toast.
+- **Disk space** on the Health tab should match the drive qBittorrent downloads to.
+- **Other devices:** a phone on the same Wi-Fi should open `http://<pc-name>.local:8899` or `http://<pc-ip>:8899` read-only (Windows Firewall may ask first).
+- **Uninstall:** `Uninstall qbt-stats.bat` removes the task, and `--purge` also removes the data.
+
+Please report findings as issues with the Windows version, the Python version (`py --version`) and the relevant lines from the log.
+
+**Don't** pause, limit or remove real torrents while testing, unless they're torrents you made for testing.
+
+## Releasing a version
+
+1. Bump the version in `qbt_stats.py` (`__version__`) and `.claude-plugin/plugin.json`, and add a section to `CHANGELOG.md`.
+2. Merge that to `main`.
+3. Tag it: `git tag -a v0.2.0 -m "qbt-stats 0.2.0" && git push origin v0.2.0`.
+
+The release workflow then builds the zip, the Docker image and the Homebrew formula. The tag must match `__version__`, or the workflow stops.
+
+## Never commit
+
+- `stats.db`, `settings.json` or logs: they hold real statistics, and possibly an API key or password. `.gitignore` already skips the usual names.
+- Anything with real IP addresses, torrent names or account details. Use the demo data for screenshots.

@@ -5,8 +5,7 @@ on:
   push:
     branches: [main]
     paths-ignore: ["**.md", "packaging/**", ".claude-plugin/**", "skills/**"]
-  pull_request:
-    paths-ignore: ["**.md", "packaging/**", ".claude-plugin/**", "skills/**"]
+  pull_request:   # always, so the required checks report on every pull request
   workflow_dispatch:
 
 permissions:

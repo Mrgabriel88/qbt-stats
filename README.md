@@ -255,6 +255,10 @@ QBT_STATS_DIR=/tmp/qbt-demo QBT_STATS_PORT=8897 QBT_URL=http://127.0.0.1:18080 Q
 
 Then open http://localhost:8897. All torrents in it are freely shareable files, such as Linux images and open movies, and all traffic is invented. Add `?lang=en-US` to the address (e.g. `http://localhost:8897/?lang=en-US`) to show dates in another language than your browser's.
 
+## Contributing
+
+Bug reports, Windows and Linux test results, and pull requests are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## Credits
 
 - Map: [Natural Earth](https://www.naturalearthdata.com/) 1:50m countries (public domain), converted with [`scripts/build_world.py`](scripts/build_world.py).
