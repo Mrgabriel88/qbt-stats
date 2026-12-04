@@ -9,7 +9,8 @@
 
 macOS: a launchd agent.  Linux: a systemd user service.  Windows: a Task Scheduler task at logon, or, where
 Windows allows that only to administrators, an entry in the user's own startup list (the registry's Run key).
-Run it as yourself, not as root / administrator. Only the Python standard library is needed.
+Run it as yourself, not with sudo. On Windows, "Run as administrator" from your own account is fine and lets
+the scheduled task be created. Only the Python standard library is needed.
 """
 import argparse
 import getpass
