@@ -8,6 +8,8 @@ Goes out with the first beta of 0.6.0. The changes below are finished and stable
 
 - **Easier to read release notes** in *Settings → Updates*: what's new comes as **New**, **Changed** and **Fixed** lists, one line per change, and a click opens its details. Long lists show the first 5 with *Show more*. The release date and install steps are left out (the settings show both already), and formatting such as bold text, keys and links displays properly.
 
+- **Trend arrows in emoji mode**: the comparisons with the period before (the totals, the average and peak upload speed, blocked connections) show ↗️ and ↘️ instead of ▲ and ▼, and ➡️ for no change. They show the direction only: more isn't always better.
+
 ### Fixed
 
 - **Long release notes were cut off** after 4,000 characters in the settings; they're now shown in full.
