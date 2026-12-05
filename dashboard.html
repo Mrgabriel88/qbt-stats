@@ -757,8 +757,6 @@ body.readonly .act-only { display: none !important; }
     <label class="chk"><input type="checkbox" id="s-lan"><span>Other devices at home may open it<span class="sub">Phones and tablets on your Wi-Fi can look, but not pause, limit or remove torrents.</span></span></label>
     <label class="chk s-sub"><input type="checkbox" id="s-remote"><span>…and change these settings<span class="sub">Including blocking. Anyone on your Wi-Fi could then change them. Only this computer can turn this on or off.</span></span></label>
     <label class="chk"><input type="checkbox" id="s-notify"><span>Notifications<span class="sub">The Monday summary, and a warning when the download disk is almost full.</span></span></label>
-    <label class="chk"><input type="checkbox" id="s-upd"><span>Look for a new version once a day<span class="sub">Asks GitHub for the newest release; nothing else is sent. A badge next to the version says when there is one.</span></span></label>
-    <label class="chk"><input type="checkbox" id="s-beta"><span>Also offer beta versions<span class="sub">Test versions of the next release, for trying new features early. They may still have bugs; they're signed like every release, and <i>Update now</i> backs up your statistics first. Turn this off to stay on the beta until the full release is out, then get only full releases again. Not on Homebrew.</span></span></label>
     <div class="f"><label for="s-cap">Monthly data cap</label><div>
       <input type="number" id="s-cap" min="0" step="any" placeholder="none" style="max-width:90px"> <select id="s-cap-unit"><option value="1">GB</option><option value="1000">TB</option></select>
       <select id="s-cap-count"><option value="both">upload + download</option><option value="up">upload only</option><option value="down">download only</option></select>
@@ -787,6 +785,10 @@ body.readonly .act-only { display: none !important; }
   </div>
   <h3>Updates</h3>
   <div class="f"><span class="lbl" id="upd-ver">qbt-stats</span><div><button class="btn" id="upd-check">Check for updates</button></div></div>
+  <div id="srv-upd" hidden>
+    <label class="chk"><input type="checkbox" id="s-upd"><span>Look for a new version once a day<span class="sub">Asks GitHub for the newest release; nothing else is sent. A badge next to the version says when there is one.</span></span></label>
+    <label class="chk"><input type="checkbox" id="s-beta"><span>Also offer beta versions<span class="sub">Test versions of the next release, for trying new features early. They may still have bugs; they're signed like every release, and <i>Update now</i> backs up your statistics first. Turn this off to stay on the beta until the full release is out, then get only full releases again. Not on Homebrew.</span></span></label>
+  </div>
   <div id="upd-out" class="upd-out" role="status"></div>
   <h3>Extras <span style="text-transform:none;letter-spacing:0;font-weight:400">· this browser</span></h3>
   <label class="chk"><input type="checkbox" id="s-emoji"><span>Emoji mode
@@ -3290,7 +3292,7 @@ async function openSettings() {
   if (data && data.update) checkUpdate(false);
   else fetch("/api/update/status").then(r => r.ok ? r.json() : null).then(st => { if (st && st.last) showUpdate({ install: st }); }).catch(() => {});   // how the last in-app update went
   fillDateFormats();
-  $("#srv").hidden = $("#set-save").hidden = true; $("#srv-off").hidden = canConfigure();
+  $("#srv").hidden = $("#srv-upd").hidden = $("#set-save").hidden = true; $("#srv-off").hidden = canConfigure();
   $("#settings").showModal();
   if (!canConfigure()) return;
   try {
@@ -3314,7 +3316,7 @@ async function openSettings() {
     $("#s-fixed").textContent = shown.length ? `Greyed-out settings come from environment variables (${shown.join(", ")})${S.in_docker ? ", e.g. in your Docker Compose file" : ""}; change them there.` : "";
     $("#s-foot").textContent = `qbt-stats ${S.version} · data: ${S.data_dir}`;
     showLoginFields();
-    $("#srv").hidden = $("#set-save").hidden = false;
+    $("#srv").hidden = $("#srv-upd").hidden = $("#set-save").hidden = false;
     loadBlocks();
   } catch { $("#srv-off").hidden = false; }
 }
