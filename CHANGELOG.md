@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.5.1
+
+Released December 5, 2026.
+
+### New
+
+- **Beta versions, for anyone who wants to try new features early**: turn on *Get beta versions* in the settings (or set `QBT_STATS_BETA=1`). The update check then also offers test versions of the next release, such as 0.6.0-beta.1, and *Update now* installs them, signed and checked like every release, with your statistics backed up first. Off unless you turn it on.
+  - When the full release comes out, beta testers get it automatically, and from then on only what they've chosen.
+  - Turn it off on a beta, and you stay on that beta until the full release is out.
+  - Docker: betas use the `beta` tag; `latest` stays on full releases. Homebrew only gets full releases.
+  - Copies on 0.5.0 or older are never offered a beta: they only ask GitHub for its newest *full* release.
+
 ## 0.5.0
 
 Released December 5, 2026.

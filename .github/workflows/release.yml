@@ -4,6 +4,8 @@
 #      in-app update checks the download against) to a GitHub release,
 #   2. builds the Docker image for amd64 and arm64 and pushes it to ghcr.io/<owner>/qbt-stats,
 #   3. updates the Homebrew formula in <owner>/homebrew-tap (needs the TAP_DEPLOY_KEY secret).
+# A beta (a tag such as v0.6.0-beta.1) becomes a GitHub pre-release instead: copies get it only with "Also offer
+# beta versions" on, Docker gets the "beta" tag (never "latest"), and Homebrew is left alone.
 name: Release
 on:
   push:
@@ -16,6 +18,7 @@ jobs:
       contents: write
     outputs:
       version: ${{ steps.v.outputs.version }}
+      beta: ${{ steps.v.outputs.beta }}
       sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@v5
@@ -25,11 +28,16 @@ jobs:
           V="${GITHUB_REF_NAME#v}"
           CODE=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' qbt_stats.py)
           [ "$V" = "$CODE" ] || { echo "tag $GITHUB_REF_NAME but qbt_stats.py says $CODE"; exit 1; }
+          echo "$V" | grep -Eq '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-beta\.[0-9]{1,3})?$' \
+            || { echo "$V isn't a version the app accepts (0.6.0 or 0.6.0-beta.1)"; exit 1; }
+          case "$V" in *-beta.*) B=true ;; *) B=false ;; esac
           echo "version=$V" >> "$GITHUB_OUTPUT"
+          echo "beta=$B" >> "$GITHUB_OUTPUT"
       - id: pack
         name: Build the downloads
         env:
           V: ${{ steps.v.outputs.version }}
+          BETA: ${{ steps.v.outputs.beta }}
         run: |
           D="qbt-stats-$V"
           mkdir -p "dist/$D"
@@ -45,6 +53,19 @@ jobs:
           sha256sum "$D.zip" "$D.tar.gz" > SHA256SUMS
           # release notes: this version's section of CHANGELOG.md
           awk -v v="## $V" '$0==v{on=1;next} /^## /{on=0} on' ../CHANGELOG.md > notes.md
+          [ -s notes.md ] || { echo "CHANGELOG.md has no section \"## $V\""; exit 1; }
+          if [ "$BETA" = true ]; then
+          cat >> notes.md <<'NOTES'
+
+          > **This is a beta**, a test version of the next release. Thanks for trying it! Please report anything odd in the [issues](https://github.com/Mrgabriel88/qbt-stats/issues).
+
+          ### Install
+          - **In the app:** turn on *Get beta versions* in the settings, then *Update now*.
+          - **Double-click:** download the zip below, unzip it and open `Install qbt-stats.command` (macOS) or `Install qbt-stats.bat` (Windows).
+          - **Docker:** `docker pull ghcr.io/mrgabriel88/qbt-stats:beta`
+          - Homebrew only gets full releases.
+          NOTES
+          else
           cat >> notes.md <<'NOTES'
 
           ### Install
@@ -53,14 +74,18 @@ jobs:
           - **Docker:** `docker pull ghcr.io/mrgabriel88/qbt-stats:latest`
           - **Claude Code:** `/plugin install qbt-stats --marketplace Mrgabriel88/qbt-stats`
           NOTES
+          fi
           sed -i 's/^          //' notes.md
       - name: Create the release
         env:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
+          BETA: ${{ steps.v.outputs.beta }}
         run: |
+          # a beta is a pre-release and never "latest": copies without betas turned on never see it
+          if [ "$BETA" = true ]; then KIND="--prerelease --latest=false"; else KIND="--latest"; fi
           gh release create "$GITHUB_REF_NAME" "dist/qbt-stats-$V.zip" "dist/qbt-stats-$V.tar.gz" dist/SHA256SUMS \
-            --title "qbt-stats $V" --notes-file dist/notes.md
+            --title "qbt-stats $V" --notes-file dist/notes.md $KIND
 
   docker:
     needs: package
@@ -81,10 +106,13 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ghcr.io/${{ github.repository }}
+          # "beta" always follows the newest release, beta or not, so beta testers move on to the full release;
+          # "latest" and "0.6" only move for full releases (metadata-action skips {{major}}.{{minor}} for betas)
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=raw,value=latest
+            type=raw,value=latest,enable=${{ needs.package.outputs.beta != 'true' }}
+            type=raw,value=beta
       - uses: docker/build-push-action@v6
         with:
           context: .
@@ -95,6 +123,7 @@ jobs:
 
   homebrew:
     needs: package
+    if: needs.package.outputs.beta != 'true'   # Homebrew only gets full releases
     runs-on: ubuntu-latest
     permissions:
       contents: read
