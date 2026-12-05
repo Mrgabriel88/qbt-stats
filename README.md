@@ -53,7 +53,7 @@ Details for each option follow [below](#install).
 - **Peers**: countries, ISPs, home connections vs. VPNs vs. data centers, BitTorrent clients, and how peers found you (tracker, DHT, PeX, incoming).
 - **Library**: every torrent with its upload, ratio and seeding time. Sort, search and filter by category, tag or tracker. Pause, resume, set limits or remove torrents (removal asks for confirmation).
 - **Health**: uptime, tracker status, blocked IPs, disk space with a fill-up forecast, and wasted data.
-- **Hall of Fame**: your top days, weeks and months for upload, download, peak speeds, peers and more. It shows the top 10, expandable to the top 100.
+- **Hall of Fame**: a recap of all time, a year or a month, which you can share as a picture, and your top days, weeks and months for upload, download, peak speeds, peers and more. It shows the top 10, expandable to the top 100.
 - **Peak speeds** are measured every 1.5 seconds and stored to the exact minute.
 - **Notifications** (optional): a weekly summary every Monday, a warning before the download disk fills up, and an alert when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.
 - **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything, unless you turn on *…and change these settings* in the settings: then other devices at home can change the settings and blocking too (`QBT_STATS_REMOTE_SETTINGS=1`). Pausing, limiting and removing torrents stays on that computer either way.
@@ -94,7 +94,7 @@ Details for each option follow [below](#install).
    - enter your Web UI user name and password.
 4. The dashboard opens in your browser when it's done.
 
-To update, download the new zip and open the installer again; your statistics and settings are kept. **`Uninstall qbt-stats`** removes it again.
+To update, click *Update now* in the settings when a new version is out (from 0.5.0 on), or download the new zip and open the installer again; your statistics and settings are kept either way. **`Uninstall qbt-stats`** removes it again.
 
 Python 3.9 or newer must be installed. If it's missing, the installer says so and opens python.org. On Windows, tick *Add python.exe to PATH* when installing Python.
 
@@ -132,7 +132,7 @@ On Claude Code versions before 2.1.275, use these two steps instead:
 
 Then ask: **"Install qbt-stats"**. Later you can say things like *"update qbt-stats"*, *"set up qbt-stats in Docker"* or *"my iPad can't open the qbt-stats dashboard"*.
 
-**Checking for updates:** the settings have a *Check for updates* button, and the header says *update available* when there's a new version, with the steps for how you installed it.
+**Checking for updates:** the settings have a *Check for updates* button, and the header says *update available* when there's a new version, with the steps for how you installed it. For copies installed with the installer, *Update now* installs it from inside the app: qbt-stats downloads the release from GitHub, checks that the release is signed with the qbt-stats release key and matches its checksums, tries the new version in a test run, backs up the program and your statistics, and goes back to the old version by itself if the new one doesn't start.
 
 **Updating with Claude Code:** ask *"Update qbt-stats"* (or *"Is there a new version of qbt-stats?"*). Claude compares the version you run with the newest release on GitHub and updates it the way it was installed: the installer, Homebrew or Docker. Your statistics and settings are kept. If the plugin itself is older than the newest release, Claude asks before downloading the release from this repository. To bring the plugin's own instructions up to date too, run `claude plugin marketplace update qbt-stats` and `claude plugin update qbt-stats@qbt-stats` in a terminal, then restart Claude Code.
 
@@ -205,7 +205,7 @@ Check these settings first:
 - **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
 - **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
 
-The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.3` and `0.3.0` are available (older versions too, e.g. `0.2.0`).
+The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.5` and `0.5.0` are available (older versions too, e.g. `0.4.0`).
 
 In Docker, the dashboard is **read-only** by default: inside a container, every browser looks like another device. To pause, limit and remove torrents from the page, set `QBT_STATS_ACT_FROM` to the IP addresses that may do so.
 
@@ -265,7 +265,7 @@ Good to know:
 - Peer IP addresses never leave your computer.
   - ISP, VPN and country lookups use offline databases, downloaded once a week into the data folder.
   - These are [iptoasn.com](https://iptoasn.com/) (ISP), and [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn) (VPN and data center ranges).
-- Once a day, qbt-stats asks GitHub's API for the newest qbt-stats release, to show *update available*. Only that request is made, with nothing about you or your torrents in it. Turn it off in the settings or with `QBT_STATS_UPDATE_CHECK=0`; the *Check for updates* button in the settings still works.
+- Once a day, qbt-stats asks GitHub's API for the newest qbt-stats release, to show *update available*. Only that request is made, with nothing about you or your torrents in it. Turn it off in the settings or with `QBT_STATS_UPDATE_CHECK=0`; the *Check for updates* button in the settings still works. *Update now* downloads the release from github.com, only when you click it.
 - Nothing else is downloaded, and there is no telemetry.
 - All statistics are kept in one SQLite file, `stats.db`, in the data folder.
 
@@ -296,10 +296,10 @@ Then open http://localhost:8897. All torrents in it are freely shareable files, 
 
 Planned, roughly in this order. 👍 an issue to show it matters to you.
 
-- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)).
+- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)).
 - **Share limits**: set qBittorrent's ratio limit per torrent, or from your ratio goals per category ([#7](https://github.com/Mrgabriel88/qbt-stats/issues/7)).
 - **Notifications on your phone** through ntfy, Telegram or Discord: alerts, data cap warnings and the weekly summary when you're away from the computer.
-- **Share your recap as an image**: save the Hall of Fame recap of a year or month as a picture to post.
+- **Search as a filter for the whole dashboard**: type part of a name, and the charts, totals, map and Hall of Fame show only the matching torrents, like choosing a category does today. Pick one torrent, and every tab follows it: its live speed and peers, its countries on the map, its providers and apps, its best days.
 
 Ideas and requests are welcome as [issues](https://github.com/Mrgabriel88/qbt-stats/issues).
 
