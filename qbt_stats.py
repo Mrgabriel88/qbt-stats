@@ -31,7 +31,7 @@ Both are downloaded into the data folder and refreshed weekly; peer IPs never le
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
 __version__ = "0.5.1"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
-STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
+INST_STATE = {}   # instance id -> {"error": the collector's last problem talking to qBittorrent}, shown on the page
 
 import ast
 import base64
@@ -186,9 +186,9 @@ TORRENT_COLS = {"category": "TEXT", "tags": "TEXT", "last_activity": "INTEGER", 
                 "tracker_key": "INTEGER"}
 
 
-def db():
+def db(path=None):
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(DB_PATH, timeout=30)
+    con = sqlite3.connect(path or DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
     return con
 
@@ -337,6 +337,7 @@ class IPInfo:
         self.vpn = self.dc = ([], [])
         self.cache = {}
         self.next_check = 0
+        self.lock = threading.Lock()   # shared by every instance's collector and the page
 
     def _download(self, url, dest):
         tmp = dest.with_suffix(dest.suffix + ".part")
@@ -422,16 +423,17 @@ class IPInfo:
             return self.cache[ip]
         asn, name, cc = "?", "Unknown", "??"
         try:
-            if self.con is None and self.asn_db.exists():
-                self.con = sqlite3.connect(self.asn_db, check_same_thread=False)
-            if self.con:
-                k = _key16(ip)
-                r = self.con.execute("SELECT end, asn FROM ranges WHERE start <= ? ORDER BY start DESC LIMIT 1",
-                                     (k,)).fetchone()
-                if r and k <= r[0]:
-                    asn = str(r[1])
-                    raw, cc = self.con.execute("SELECT name, cc FROM names WHERE asn = ?", (r[1],)).fetchone()
-                    name = raw.split(" - ", 1)[1] if " - " in raw else raw
+            with self.lock:
+                if self.con is None and self.asn_db.exists():
+                    self.con = sqlite3.connect(self.asn_db, check_same_thread=False)
+                if self.con:
+                    k = _key16(ip)
+                    r = self.con.execute("SELECT end, asn FROM ranges WHERE start <= ? ORDER BY start DESC LIMIT 1",
+                                         (k,)).fetchone()
+                    if r and k <= r[0]:
+                        asn = str(r[1])
+                        raw, cc = self.con.execute("SELECT name, cc FROM names WHERE asn = ?", (r[1],)).fetchone()
+                        name = raw.split(" - ", 1)[1] if " - " in raw else raw
         except (ValueError, sqlite3.Error, TypeError):
             pass
         try:
@@ -611,6 +613,17 @@ class QBT:
         return json.loads(self._open(url, 30))
 
 
+def qbt_is_local(url):
+    """Is this qBittorrent on this computer (so its download folder's disk can be checked here)?"""
+    host = (urllib.parse.urlparse(url).hostname or "").lower()
+    if host in ("localhost", f"{HOST_NAME}.local", HOST_NAME):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
 def env_conn():
     """Instance 1's connection, from the settings (settings.json or environment variables)."""
     g = os.environ.get
@@ -639,8 +652,10 @@ class Sampler:
     connected peers every 10 s (qBittorrent then sends only what changed). Each value is weighted by the seconds it
     stands for, so averages stay right. The collector writes the results to the database every 30 seconds."""
 
-    def __init__(self):
-        self.qbt = QBT()
+    def __init__(self, inst=None, stop=None):
+        self.inst = inst or instance(1)
+        self.qbt = QBT(self.inst["conn"])   # the collector uses the same client: one session, one login
+        self.stop = stop or threading.Event()
         self.lock = threading.Lock()
         self.speed, self.peers = {}, {}   # hour -> running totals
         self.minutes = {}                 # minute -> running totals (not yet written to the database)
@@ -740,7 +755,7 @@ class Sampler:
                 (hour, a["secs"], a["sum"], a["peers_max"], a.get("peers_max_at")))
 
     def run(self):
-        while True:
+        while not self.stop.is_set():
             if PAUSED.is_set():   # an update hands over to the new version, which records from then on
                 time.sleep(1)
                 continue
@@ -752,15 +767,23 @@ class Sampler:
                     self.sample_peers(int(t0))
             except Exception:    # qBittorrent not running: the 30-second collection logs and records that
                 self.rid = 0
-                time.sleep(5)
-            time.sleep(max(0.05, SPEED_EVERY - (time.time() - t0)))
+                self.stop.wait(5)
+            self.stop.wait(max(0.05, SPEED_EVERY - (time.time() - t0)))
 
 
 class Collector:
-    def __init__(self, sampler=None):
+    """Records one qBittorrent instance into its own database file (instance 1: stats.db) every 30 seconds.
+    Instance 1's collector also runs the shared jobs: the weekly summary, the update check, the data cap and ratio
+    goals, and the IP filter."""
+
+    def __init__(self, sampler=None, inst=None, ipinfo=None, stop=None):
         self.sampler = sampler
-        self.qbt = QBT()
-        self.ipinfo = IPInfo()
+        self.inst = inst or instance(1)
+        self.iid = self.inst["id"]
+        self.path = DATA_DIR / self.inst["db"]
+        self.qbt = sampler.qbt if sampler else QBT(self.inst["conn"])
+        self.stop = stop or threading.Event()
+        self.ipinfo = ipinfo or IPInfo()
         self.prev = {}        # hash -> (uploaded, downloaded, seeding_time, wasted)
         self.peers = {}       # hash -> {peer_key: (uploaded, downloaded)}
         self.last_tick = None
@@ -772,7 +795,8 @@ class Collector:
         self.torrent_hosts = {}  # hash -> tracker host (for the tracker poll)
         self.problem = None      # (kind, since): "down" = qBittorrent unreachable, "firewalled"
         self.alerted = None      # the problem we already sent a notification about
-        con = db()
+        self.state = INST_STATE.setdefault(self.iid, {"error": None})
+        con = self.db()
         migrate(con)
         now = str(int(time.time()))
         for k in ("since", "uptime_since", "v3_since", "detail_since"):
@@ -781,6 +805,13 @@ class Collector:
             self.prev[r["hash"]] = (r["uploaded"], r["downloaded"], r["seeding_time"], r["total_wasted"])
         con.commit()
         con.close()
+
+    def db(self):
+        return db(self.path)
+
+    def title(self, text):
+        """Notifications name the instance once there are several."""
+        return f"{self.inst['name']}: {text}" if len(RUNNING) > 1 or self.iid > 1 else text
 
     # -- uptime ------------------------------------------------------------
     def credit_uptime(self, now, state):
@@ -792,7 +823,7 @@ class Collector:
         if secs > INTERVAL * 3:
             secs = INTERVAL
         hour = now - now % 3600
-        con = db()
+        con = self.db()
         with con:
             con.execute(f"INSERT INTO uptime_hour(hour, {state}) VALUES(?, ?) "
                         f"ON CONFLICT(hour) DO UPDATE SET {state} = {state} + excluded.{state}", (hour, secs))
@@ -854,7 +885,7 @@ class Collector:
                         l["msg"] = tr["msg"]
                 else:
                     c[2] += 1
-        con = db()
+        con = self.db()
         with con:
             con.executemany(
                 "INSERT INTO tracker_hour VALUES(?,?,?,?,?) ON CONFLICT(hour,host) DO UPDATE SET "
@@ -869,14 +900,24 @@ class Collector:
     # -- disk ------------------------------------------------------------------
     def collect_disk(self, now):
         if not self.save_path:
-            self.save_path = DISK_PATH or self.qbt.get("app/preferences").get("save_path")
+            self.save_path = (DISK_PATH if self.iid == 1 else "") or self.qbt.get("app/preferences").get("save_path")
+        if not (self.iid == 1 and DISK_PATH) and not qbt_is_local(self.qbt.url):
+            # a seedbox, or qBittorrent in another container: its disk isn't here; qBittorrent says how much is free
+            free = (self.qbt.get("sync/maindata", rid=0).get("server_state") or {}).get("free_space_on_disk")
+            if free is None:
+                return
+            con = self.db()
+            with con:
+                con.execute("INSERT OR REPLACE INTO disk_hour VALUES(?,?,?,?)", (now - now % 3600, free, 0, self.save_path))
+            con.close()
+            return
         try:
             du = shutil.disk_usage(self.save_path)
         except OSError:
             self.save_path = None
             return
         free, total = du.free, du.total
-        con = db()
+        con = self.db()
         with con:
             con.execute("INSERT OR REPLACE INTO disk_hour VALUES(?,?,?,?)", (now - now % 3600, free, total,
                                                                              self.save_path))
@@ -886,7 +927,7 @@ class Collector:
             if (low or (days is not None and days < 14)) and now - int(meta_get(con, "disk_warned", 0)) > 86400:
                 meta_set(con, "disk_warned", now)
                 why = f"only {fmt_bytes(free)} free" + (f", full in about {days:.0f} days" if days else "")
-                notify("qBittorrent: disk almost full", f"{self.save_path}: {why}")
+                notify(self.title("qBittorrent: disk almost full"), f"{self.save_path}: {why}")
         con.close()
 
     # -- alerts ----------------------------------------------------------------
@@ -903,7 +944,7 @@ class Collector:
         now = time.time()
         if kind is None:
             if self.alerted and ALERTS:
-                notify("qBittorrent is fine again", "The problem from earlier is gone.")
+                notify(self.title("qBittorrent is fine again"), "The problem from earlier is gone.")
             self.problem = self.alerted = None
             return
         if not self.problem or self.problem[0] != kind:
@@ -913,7 +954,7 @@ class Collector:
             self.alerted = kind
             if ALERTS:
                 title, text = self.ALERT_TEXT[kind]
-                notify(title, text.format(m=round(since / 60)))
+                notify(self.title(title), text.format(m=round(since / 60)))
 
     # -- main tick -------------------------------------------------------------
     def tick(self):
@@ -1059,7 +1100,7 @@ class Collector:
             if h not in live:
                 del self.peers[h]
 
-        con = db()
+        con = self.db()
         with con:
             con.executemany(
                 "INSERT INTO torrent_hour(hour, hash, up, down, wasted) VALUES(?,?,?,?,?) ON CONFLICT(hour,hash) "
@@ -1124,7 +1165,7 @@ class Collector:
     def weekly_summary(self):
         lt = time.localtime()
         week = time.strftime("%G-W%V", lt)
-        con = db()
+        con = self.db()
         sent = meta_get(con, "weekly_sent")
         if sent is None:  # first run: start with next Monday
             meta_set(con, "weekly_sent", week)
@@ -1134,45 +1175,48 @@ class Collector:
             return
         title, text = summary_text()
         notify(title, text)
-        con = db()
+        con = self.db()
         with con:
             meta_set(con, "weekly_sent", week)
         con.close()
 
     def run(self):
-        while True:
-            self.ipinfo.refresh()
-            try:
-                refresh_blocks(self.qbt)
-            except Exception as e:
-                log("block list not rebuilt:", e)
+        primary = self.iid == 1
+        while not self.stop.is_set():
+            if primary:
+                self.ipinfo.refresh()
+                try:
+                    refresh_blocks(self.qbt)
+                except Exception as e:
+                    log("block list not rebuilt:", e)
             if PAUSED.is_set():
                 time.sleep(1)
                 continue
             try:
                 with COLLECT_LOCK:
                     self.tick()
-                STATE["qbt_error"] = None
+                self.state.update(error=None, last_ok=int(time.time()))
             except Exception as e:  # qBittorrent closed, network hiccup, ...
-                STATE["qbt_error"] = str(e)
-                log("collect failed:", e)
+                self.state["error"] = str(e)
+                log(f"collect failed{'' if primary else ' (' + self.inst['name'] + ')'}:", e)
                 if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, OSError)) \
                         and not isinstance(e, PermissionError):
                     self.watch_problem("down")
-            try:
-                self.weekly_summary()
-            except Exception as e:
-                log("weekly summary failed:", e)
-            if UPDATE_CHECK:
-                check_release(86400)
-            try:
-                con = db()
-                cap_watch(con)
-                goals_watch(con)
-                con.close()
-            except Exception as e:
-                log("data cap check failed:", e)
-            time.sleep(INTERVAL)
+            if primary:
+                try:
+                    self.weekly_summary()
+                except Exception as e:
+                    log("weekly summary failed:", e)
+                if UPDATE_CHECK:
+                    check_release(86400)
+                try:
+                    con = self.db()
+                    cap_watch(con)
+                    goals_watch(con)
+                    con.close()
+                except Exception as e:
+                    log("data cap check failed:", e)
+            self.stop.wait(INTERVAL)
 
 
 # ---------------------------------------------------------------- queries
@@ -1334,7 +1378,7 @@ def stats(q):
     now = r.now
     fsql, fargs = torrent_filter(q)
     out = {"period": r.period, "start": r.start, "end": r.end, "hourly": r.hourly, "since": since, "cap": cap_status(con),
-           "last_ok": int(meta.get("last_ok", 0)), "qbt_error": STATE["qbt_error"], "now": now, "qbt_started": qbt_started(),
+           "last_ok": int(meta.get("last_ok", 0)), "qbt_error": INST_STATE.get(1, {}).get("error"), "now": now, "qbt_started": qbt_started(),
            "detail_since": int(meta.get("detail_since", now)), "filtered": bool(fsql)}
     H = [r.h0, r.end]
 
@@ -1897,7 +1941,11 @@ def instance(iid):
 def instance_public(i, full=False):
     """What the page may see: never a key or password, and the address only where settings can be changed."""
     out = {k: i[k] for k in ("id", "name", "color", "active", "removed", "added")}
+    st = INST_STATE.get(i["id"])
+    out["recording"] = i["id"] in RUNNING
+    out["ok"] = bool(st and st.get("last_ok") and not st.get("error"))
     if full:
+        out["error"] = st.get("error") if st else None
         c = i["conn"]
         out.update(url=c["url"], login="key" if c.get("key") else "user" if c.get("user") else "none",
                    user=c.get("user", ""), basic=bool(c.get("basic_user")), basic_user=c.get("basic_user", ""),
@@ -1922,15 +1970,20 @@ def plain_http_warning(url):
 
 
 def has_stats(path):
+    """Worth keeping: some upload or download recorded, or recording for over an hour. A just-added instance
+    that's removed again (a typo, the wrong one) leaves nothing behind."""
     if not path.exists():
         return False
     try:
         con = sqlite3.connect(path, timeout=30)
-        n = con.execute("SELECT (SELECT COUNT(*) FROM torrent_hour) + (SELECT COUNT(*) FROM speed_min)").fetchone()[0]
+        traffic = con.execute("SELECT COALESCE(SUM(up + down), 0) FROM torrent_hour").fetchone()[0]
+        since = con.execute("SELECT value FROM meta WHERE key = 'since'").fetchone()
         con.close()
-        return n > 0
+        return traffic > 0 or bool(since and time.time() - int(since[0]) > 3600)
+    except sqlite3.OperationalError:
+        return False   # no tables yet: nothing was recorded
     except sqlite3.Error:
-        return True   # can't tell: keep it
+        return True    # can't tell: keep it
 
 
 def conn_from(body, old=None, keep_saved=True):
@@ -3709,15 +3762,65 @@ def peer_kind(ip):
         return {"kind": "?", "isp": ""}
 
 
+# ---------------------------------------------------------------- running the instances
+RUNNING = {}   # instance id -> (collector, sampler, stop event, connection it runs with)
+RUN_LOCK = threading.Lock()
+
+
+def start_instance(inst):
+    stop = threading.Event()
+    sampler = Sampler(inst, stop)
+    col = Collector(sampler, inst, IPINFO, stop)
+    RUNNING[inst["id"]] = (col, sampler, stop, inst["conn"])
+    threading.Thread(target=col.run, daemon=True, name=f"collect-{inst['id']}").start()
+    threading.Thread(target=sampler.run, daemon=True, name=f"sample-{inst['id']}").start()
+    if inst["id"] > 1:
+        log(f"recording {inst['name']} ({inst['conn']['url']}) into {inst['db']}")
+    return col, sampler
+
+
+def stop_instance(iid):
+    """Stop recording an instance: its threads finish what they're doing, and the last samples are saved."""
+    col, sampler, stop, _ = RUNNING.pop(iid)
+    stop.set()
+    with COLLECT_LOCK:   # a collection in progress finishes first
+        try:
+            con = col.db()
+            with con:
+                sampler.flush(con)
+            con.close()
+        except Exception as e:
+            log("couldn't save the last speed samples:", e)
+    INST_STATE.pop(iid, None)
+
+
+def sync_instances():
+    """Start recording new instances, stop removed ones, and restart one whose address or login changed.
+    Instance 1 runs for as long as the program does."""
+    with RUN_LOCK:
+        want = {i["id"]: i for i in instances() if i["active"]}
+        for iid in [k for k in RUNNING if k != 1 and (k not in want or RUNNING[k][3] != want[k]["conn"])]:
+            stop_instance(iid)
+        for iid, inst in want.items():
+            if iid not in RUNNING:
+                start_instance(inst)
+            else:
+                RUNNING[iid][0].inst["name"] = inst["name"]   # a rename only changes how notifications call it
+
+
+INSTANCE_LISTENERS.append(lambda: sync_instances() if 1 in RUNNING else None)
+
+
 def save_pending():
     """Write the speed samples not yet in the database, so a restart leaves no gap in the Live chart."""
-    try:
-        con = db()
-        with con:
-            SAMPLER.flush(con)
-        con.close()
-    except Exception as e:
-        log("couldn't save the last speed samples:", e)
+    for iid, (col, sampler, _, _) in list(RUNNING.items()):
+        try:
+            con = col.db()
+            with con:
+                sampler.flush(con)
+            con.close()
+        except Exception as e:
+            log("couldn't save the last speed samples:", e)
 
 
 def stop(*_):
@@ -3726,11 +3829,9 @@ def stop(*_):
 
 def main():
     global SAMPLER, SERVER, IPINFO
-    sampler = SAMPLER = Sampler()
-    c = Collector(sampler)
-    IPINFO = c.ipinfo
-    threading.Thread(target=c.run, daemon=True).start()
-    threading.Thread(target=sampler.run, daemon=True).start()
+    IPINFO = IPInfo()
+    _, SAMPLER = start_instance(instance(1))   # instance 1 (stats.db): the speed history and /metrics read it
+    sync_instances()
     # home network can read; only this computer can act
     try:
         srv = SERVER = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), Handler)

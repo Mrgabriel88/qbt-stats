@@ -9,6 +9,7 @@ For testing several instances and seedbox logins, environment variables change h
     FAKE_QBT_USER / FAKE_QBT_PASS  require a login (a session cookie); after 5 failed logins it bans, like qBittorrent
     FAKE_QBT_KEY=...           require this API key (Authorization: Bearer)
     FAKE_QBT_BASIC=user:pass   require a login in front of the Web UI (HTTP basic auth), as some seedboxes do
+    FAKE_QBT_TAG=Seedbox       put this before every torrent name (and hash), to tell instances apart
 """
 import base64
 import os
@@ -25,6 +26,7 @@ E = os.environ.get
 PORT, PREFIX = int(E("FAKE_QBT_PORT", "18080")), E("FAKE_QBT_PREFIX", "").rstrip("/")
 USER, PASS, KEY, BASIC = E("FAKE_QBT_USER"), E("FAKE_QBT_PASS", ""), E("FAKE_QBT_KEY"), E("FAKE_QBT_BASIC")
 SESSIONS, FAILED = set(), {"n": 0}
+TAG = E("FAKE_QBT_TAG", "")
 LOGINS = {"ok": 0, "failed": 0}   # counted for tests: GET /fake/logins
 START = time.time()
 # preferences the dashboard may change (IP filter, banned IPs); kept in memory only
@@ -44,6 +46,9 @@ def torrents():
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     rows = [dict(r) for r in con.execute("SELECT * FROM torrents ORDER BY uploaded DESC")]
+    if TAG:
+        for r in rows:
+            r["name"], r["hash"] = f"{TAG} {r['name']}", (TAG.encode().hex() + r["hash"])[:40]
     con.close()
     out = []
     t = time.time()
