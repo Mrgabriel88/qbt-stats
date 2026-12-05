@@ -116,6 +116,16 @@ def main(out):
 
     th, dh, sh, ph, uh, tdd, cdd, sd, bh, sm = {}, {}, [], [], [], {}, {}, {}, {}, []
     totals = {h: [0, 0, 0] for h in hashes}
+    fd = {}   # (day, dim, key) -> [fastest upload to one peer, when, fastest download from one peer, when]
+
+    def fastest(day, hour, dim, k, u, d):
+        f = fd.setdefault((day, dim, k), [0, None, 0, None])
+        su, sdl, t = u / 3600 * rnd.uniform(0.15, 0.5), d / 3600 * rnd.uniform(0.2, 0.6), hour + rnd.randrange(3600)
+        if su > f[0]:
+            f[0], f[1] = su, t
+        if sdl > f[2]:
+            f[2], f[3] = sdl, t
+
     for hour in range(start, hour_now + 3600, 3600):
         lt = time.localtime(hour)
         day = hour - hour % 86400
@@ -161,11 +171,15 @@ def main(out):
             add = lambda dim, k, u, d, c: dh.__setitem__((hour, dim, k), tuple(
                 a + b for a, b in zip(dh.get((hour, dim, k), (0, 0, 0)), (u, d, c))))
             add("country", cc, up, down, conns)
+            if cc != "??":
+                fastest(day, hour, "country", cc, up, down)
             isps = [x for x in ISPS if cc in x[3]] or [("?", "Unknown", "?", [])]
             for (asn, _, kind, _), part in zip(isps, pick([(i[0], 1 + (i[2] == "home")) for i in isps], up).values()):
                 dpart = int(down * part / up) if up else 0
                 c = max(1, part // 40_000_000)
                 add("isp", asn, part, dpart, c)
+                if asn != "?":
+                    fastest(day, hour, "isp", asn, part, dpart)
                 add("kind", kind, part, dpart, c)
                 for dim, k in (("isp", asn), ("kind", kind)):
                     key = (day, cc, dim, k)
@@ -213,6 +227,7 @@ def main(out):
     ins("seed_day", [(d, h, min(86400, s)) for (d, h), s in sd.items()])
     ins("td_day", [(d, h, dim, k, v, 0) for (d, h, dim, k), v in tdd.items()])
     ins("cd_day", [(d, cc, dim, k, u, dn, c) for (d, cc, dim, k), (u, dn, c) in cdd.items()])
+    ins("fast_day", [(d, dim, k, u, ua, dl, da) for (d, dim, k), (u, ua, dl, da) in fd.items()])
     ins("blocked_hour", [(hr, cc, n) for (hr, cc), n in bh.items()])
     ins("blocked_ip_day", [(hour_now - hour_now % 86400 - d * 86400, f"203.0.113.{rnd.randint(1, 254)}")
                            for d in range(14) for _ in range(rnd.randint(3, 12))])
@@ -248,7 +263,7 @@ def main(out):
     labels += [("source", k, SOURCE_NAMES[k], None) for k, _ in SOURCES] + [("client", k, k, None) for k, _ in CLIENTS]
     labels += [("tracker", t, t, None) for t in trackers]
     ins("labels", labels)
-    for k, v in {"since": start, "uptime_since": start, "detail_since": start, "fame_since": start, "v3_since": start,
+    for k, v in {"since": start, "uptime_since": start, "detail_since": start, "fame_since": start, "fast_since": start, "v3_since": start,
                  "samples_are_seconds": 1, "last_ok": now, "blocked_ts": now, "weekly_sent": time.strftime("%G-W%V")}.items():
         qbt_stats.meta_set(con, k, v)
     con.commit()

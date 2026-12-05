@@ -1,6 +1,7 @@
 # Publishing a version: push a tag such as v0.2.0 (it must match __version__ in qbt_stats.py).
 # This then
-#   1. attaches qbt-stats-<version>.zip (with the double-click installers) and .tar.gz to a GitHub release,
+#   1. attaches qbt-stats-<version>.zip (with the double-click installers), .tar.gz and SHA256SUMS (which the
+#      in-app update checks the download against) to a GitHub release,
 #   2. builds the Docker image for amd64 and arm64 and pushes it to ghcr.io/<owner>/qbt-stats,
 #   3. updates the Homebrew formula in <owner>/homebrew-tap (needs the TAP_DEPLOY_KEY secret).
 name: Release
@@ -41,6 +42,7 @@ jobs:
           zip -qr "$D.zip" "$D"
           tar -czf "$D.tar.gz" "$D"
           echo "sha256=$(sha256sum "$D.tar.gz" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          sha256sum "$D.zip" "$D.tar.gz" > SHA256SUMS
           # release notes: this version's section of CHANGELOG.md
           awk -v v="## $V" '$0==v{on=1;next} /^## /{on=0} on' ../CHANGELOG.md > notes.md
           cat >> notes.md <<'NOTES'
@@ -57,7 +59,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           V: ${{ steps.v.outputs.version }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "dist/qbt-stats-$V.zip" "dist/qbt-stats-$V.tar.gz" \
+          gh release create "$GITHUB_REF_NAME" "dist/qbt-stats-$V.zip" "dist/qbt-stats-$V.tar.gz" dist/SHA256SUMS \
             --title "qbt-stats $V" --notes-file dist/notes.md
 
   docker:

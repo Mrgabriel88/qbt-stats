@@ -29,12 +29,17 @@ ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNe
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
-__version__ = "0.4.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+__version__ = "0.5.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
 STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
 
+import ast
+import base64
 import bisect
+import datetime
 import gzip
+import hashlib
 import http.cookiejar
+import io
 import ipaddress
 import json
 import os
@@ -46,6 +51,8 @@ import socket
 import sqlite3
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
 import urllib.error
@@ -163,6 +170,9 @@ CREATE TABLE IF NOT EXISTS td_day(day INTEGER, hash TEXT, dim TEXT, key TEXT, up
 CREATE TABLE IF NOT EXISTS cd_day(day INTEGER, cc TEXT, dim TEXT, key TEXT, up INTEGER DEFAULT 0,
   down INTEGER DEFAULT 0, conns INTEGER DEFAULT 0, PRIMARY KEY(day, cc, dim, key));
 CREATE INDEX IF NOT EXISTS td_dim ON td_day(dim, key, day);
+-- the fastest single connection per day to / from each country and provider (dim: country | isp), and when
+CREATE TABLE IF NOT EXISTS fast_day(day INTEGER, dim TEXT, key TEXT, up_max REAL DEFAULT 0, up_at INTEGER,
+  dl_max REAL DEFAULT 0, dl_at INTEGER, PRIMARY KEY(day, dim, key));
 -- peers connected at the same time (sum over all torrents), sampled every check
 CREATE TABLE IF NOT EXISTS peers_hour(hour INTEGER PRIMARY KEY, samples INTEGER DEFAULT 0, peers_sum INTEGER DEFAULT 0,
   peers_max INTEGER DEFAULT 0, peers_max_at INTEGER);
@@ -170,7 +180,8 @@ CREATE TABLE IF NOT EXISTS peers_hour(hour INTEGER PRIMARY KEY, samples INTEGER 
 TD_DIMS = ("country", "client", "isp")
 CD_DIMS = ("isp", "kind", "client", "source")
 TORRENT_COLS = {"category": "TEXT", "tags": "TEXT", "last_activity": "INTEGER", "num_complete": "INTEGER",
-                "num_incomplete": "INTEGER", "total_wasted": "INTEGER", "tracker": "TEXT", "private": "INTEGER"}
+                "num_incomplete": "INTEGER", "total_wasted": "INTEGER", "tracker": "TEXT", "private": "INTEGER",
+                "tracker_key": "INTEGER"}
 
 
 def db():
@@ -232,6 +243,8 @@ def migrate(con):
         for c in ("tot_max INTEGER DEFAULT 0", "up_max_at INTEGER", "dl_max_at INTEGER", "tot_max_at INTEGER"):
             con.execute(f"ALTER TABLE speed_hour ADD COLUMN {c}")
         meta_set(con, "fame_since", int(time.time()))
+    if meta_get(con, "fast_since") is None:   # fast_day starts empty: say from when the fastest connections count
+        meta_set(con, "fast_since", int(time.time()))
     con.commit()
 
 
@@ -489,6 +502,22 @@ def peer_client(name, peer_id):
     return fam, None
 
 
+# a personal key in a tracker's address (/announce/<key>, /<key>/announce, ?passkey=...): the sign of a tracker
+# that knows who you are. Only *whether* there is one is kept, never the key.
+TRACKER_KEY = re.compile(r"(?:passkey|authkey|torrent_pass|apikey)=|(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{16,}", re.I)
+
+
+def tracker_has_key(url):
+    if not url:
+        return False
+    u = urllib.parse.urlparse(url)
+    return bool(TRACKER_KEY.search(u.path + "?" + u.query))
+
+
+# qBittorrent's states of a torrent that is complete (seeding, or stopped / queued after it finished)
+SEEDING_STATES = {"uploading", "stalledUP", "pausedUP", "stoppedUP", "queuedUP", "forcedUP", "checkingUP"}
+
+
 def tracker_host(url):
     if not url:
         return "(no working tracker)"
@@ -668,6 +697,9 @@ class Sampler:
 
     def run(self):
         while True:
+            if PAUSED.is_set():   # an update hands over to the new version, which records from then on
+                time.sleep(1)
+                continue
             t0 = int(time.time() * 1000) / 1000
             try:
                 self.sample_speed(int(t0))
@@ -859,6 +891,7 @@ class Collector:
         torrents = self.qbt.get("torrents/info")
 
         t_rows, s_rows, dims, labels, td, cd = [], [], {}, {}, {}, {}
+        fast = {}   # (dim, key) -> [fastest upload to one peer, fastest download from one peer]
 
         def add(dim, key, up=0, down=0, conns=0):
             a = dims.setdefault((dim, key), [0, 0, 0])
@@ -934,6 +967,10 @@ class Collector:
                 mu = max(0, cu - old[key][0]) if known else 0
                 md = max(0, cdn - old[key][1]) if known else 0
                 plist.append((keys, mu, md, pr.get("up_speed", 0), pr.get("dl_speed", 0)))
+                for dim, k in keys[:2]:   # country, isp
+                    if k not in ("??", "?") and (pr.get("up_speed") or pr.get("dl_speed")):
+                        f = fast.setdefault((dim, k), [0, 0])
+                        f[0], f[1] = max(f[0], pr.get("up_speed") or 0), max(f[1], pr.get("dl_speed") or 0)
                 new[key] = (cu, cdn, keys, pr.get("up_speed", 0), pr.get("dl_speed", 0))
             # peers seen at the last check that are gone now: they may have taken data before leaving
             gone = [v for k, v in old.items() if k not in new]
@@ -999,17 +1036,25 @@ class Collector:
                 [(day, *k, u, d, c) for k, (u, d, c) in cd.items()])
             con.executemany("INSERT OR REPLACE INTO labels VALUES(?,?,?,?)",
                             [(d, k, n, e) for (d, k), (n, e) in labels.items()])
+            # SET reads the old values, so each *_at moves only when its speed beats the day's best so far
+            con.executemany(
+                "INSERT INTO fast_day VALUES(?,?,?,?,?,?,?) ON CONFLICT(day,dim,key) DO UPDATE SET "
+                "up_at = CASE WHEN excluded.up_max > up_max THEN excluded.up_at ELSE up_at END, "
+                "up_max = MAX(up_max, excluded.up_max), "
+                "dl_at = CASE WHEN excluded.dl_max > dl_max THEN excluded.dl_at ELSE dl_at END, "
+                "dl_max = MAX(dl_max, excluded.dl_max)",
+                [(day, d, k, u, now if u else None, dl, now if dl else None) for (d, k), (u, dl) in fast.items()])
             if self.sampler:
                 self.sampler.flush(con)
             con.executemany(
                 "INSERT OR REPLACE INTO torrents(hash, name, size, added_on, uploaded, downloaded, seeding_time, "
                 "ratio, state, last_seen, category, tags, last_activity, num_complete, num_incomplete, "
-                "total_wasted, tracker, private) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                "total_wasted, tracker, private, tracker_key) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 [(t["hash"], t["name"], t["size"], t["added_on"], t["uploaded"], t["downloaded"],
                   t["seeding_time"], t["ratio"], t["state"], now, t.get("category", ""), t.get("tags", ""),
                   t.get("last_activity", 0), t.get("num_complete", -1), t.get("num_incomplete", -1),
                   t.get("total_wasted", 0), tracker_host(t.get("tracker")) if t.get("tracker") else "",
-                  int(bool(t.get("private"))))
+                  int(bool(t.get("private"))), int(tracker_has_key(t.get("tracker"))))
                  for t in torrents])
             con.execute("DELETE FROM torrents WHERE last_seen < ?", (now - 3600,))  # removed from qBittorrent
             meta_set(con, "last_ok", now)
@@ -1057,8 +1102,12 @@ class Collector:
                 refresh_blocks(self.qbt)
             except Exception as e:
                 log("block list not rebuilt:", e)
+            if PAUSED.is_set():
+                time.sleep(1)
+                continue
             try:
-                self.tick()
+                with COLLECT_LOCK:
+                    self.tick()
                 STATE["qbt_error"] = None
             except Exception as e:  # qBittorrent closed, network hiccup, ...
                 STATE["qbt_error"] = str(e)
@@ -1277,14 +1326,17 @@ def stats(q):
     out["torrents"] = []
     for t in con.execute("SELECT * FROM torrents"):
         p = per.get(t["hash"])
+        # a torrent you have completely counts you as a seeder: 0 seeders means its tracker didn't say (seedpool.org
+        # answers 0 / 0 for everything), so the swarm is unknown (-1), not dead
+        unknown = (t["num_complete"] or 0) == 0 and (t["state"] or "") in SEEDING_STATES
         out["torrents"].append({
             "hash": t["hash"], "name": t["name"], "size": t["size"], "cat": t["category"] or "", "tags": t["tags"] or "",
             "up": p["up"] if p else 0, "down": p["down"] if p else 0, "wasted": p["wasted"] if p else 0,
             "seed": seed.get(t["hash"], 0), "up_all": t["uploaded"], "down_all": t["downloaded"],
             "seed_all": t["seeding_time"], "ratio": t["ratio"], "wasted_all": t["total_wasted"] or 0,
-            "last_activity": t["last_activity"] or 0, "added_on": t["added_on"], "seeds": t["num_complete"],
-            "leeches": t["num_incomplete"], "state": t["state"], "tracker": t["tracker"] or "",
-            "private": bool(t["private"])})
+            "last_activity": t["last_activity"] or 0, "added_on": t["added_on"], "seeds": -1 if unknown else t["num_complete"],
+            "leeches": -1 if unknown else t["num_incomplete"], "state": t["state"], "tracker": t["tracker"] or "",
+            "private": bool(t["private"]), "tracker_key": bool(t["tracker_key"])})
 
     # -- peer properties --------------------------------------------------------------------------
     def dim(name, order, limit):
@@ -1300,6 +1352,7 @@ def stats(q):
     for name in ("kind", "source", "tracker", "client"):
         out["dims"][name] = {"all": dim(name, "SUM(h.up) + SUM(h.down) + SUM(h.conns)", 60)}
     out["dims"]["country"]["map"] = dim("country", "SUM(h.up) + SUM(h.down) + SUM(h.conns)", 400)
+    out["isp_cc"] = isp_countries(con)
     out["dim_totals"] = {x["dim"]: {"up": x["up"], "down": x["down"], "conns": x["conns"]} for x in con.execute(
         "SELECT dim, SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE hour >= ? AND hour <= ? "
         "GROUP BY dim", H)}
@@ -1394,6 +1447,19 @@ def stats(q):
     out["categories"] = sorted({t["cat"] for t in out["torrents"] if t["cat"]})
     out["tags"] = sorted({x.strip() for t in out["torrents"] for x in t["tags"].split(",") if x.strip()})
     out["tracker_hosts"] = sorted({t["tracker"] for t in out["torrents"] if t["tracker"]})
+    kinds = {}   # private (a torrent has the private flag) > semi (a personal key in the address) > public
+    for t in out["torrents"]:
+        if t["tracker"]:
+            k = "private" if t["private"] else "semi" if t["tracker_key"] else "public"
+            if ("private", "semi", "public").index(k) < ("private", "semi", "public").index(kinds.get(t["tracker"], "public")):
+                kinds[t["tracker"]] = k
+            kinds.setdefault(t["tracker"], k)
+    out["tracker_kinds"] = kinds
+    wk = int(time.time()) - 7 * 86400
+    out["revived"] = [r[0] for r in con.execute(
+        "SELECT r.hash FROM (SELECT hash, MIN(hour) first FROM torrent_hour WHERE up > 0 AND hour >= ? GROUP BY hash) r "
+        "WHERE (SELECT MAX(hour) FROM torrent_hour WHERE hash = r.hash AND up > 0 AND hour < r.first) < r.first - 365 * 86400",
+        (wk,))]
     lib = read_library()
     out["goals"], out["followed"] = lib["goals"], lib["trackers"]
     con.close()
@@ -1792,15 +1858,377 @@ def check_release(max_age):
                                                                 "Accept": "application/vnd.github+json"})
             with urllib.request.urlopen(req, timeout=10) as r:
                 j = json.loads(r.read())
+            if not VERSION_RE.match(str(j.get("tag_name", "")).lstrip("v")):
+                raise ValueError("The newest release has an unexpected version name, so it was ignored.")
             RELEASE["info"] = {"version": j["tag_name"].lstrip("v"), "url": j.get("html_url"),
-                               "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:4000]}
+                               "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:4000],
+                               "assets": {a["name"]: a["browser_download_url"] for a in j.get("assets") or []
+                                          if isinstance(a, dict) and a.get("name") and a.get("browser_download_url")}}
             RELEASE["error"] = None
         except Exception as e:
             RELEASE["error"] = "GitHub couldn't be reached" if isinstance(e, (OSError, urllib.error.URLError)) else str(e)
     info = RELEASE["info"]
     return {"current": __version__, "kind": install_kind(), "checked": int(RELEASE["at"]) or None,
             "error": RELEASE["error"], "latest": info,
-            "newer": bool(info and version_tuple(info["version"]) > version_tuple(__version__))}
+            "newer": bool(info and version_tuple(info["version"]) > version_tuple(__version__)),
+            "can_install": can_self_update() and bool(RELEASE_KEY and info and
+                                                      {"SHA256SUMS", "SHA256SUMS.sig"} <= set(info.get("assets") or {})),
+            "install": update_status()}
+
+
+# ---------------------------------------------------------------- update from inside the app (installer installs)
+# Only on a click, and only from this project's GitHub releases. Step by step, and nothing changes until the new
+# version has proven it starts:
+#   1. download the release's .tar.gz and its SHA256SUMS, and check the download against it;
+#   2. unpack only the program files the new install.py lists (by name, nothing outside this folder);
+#   3. dry run: start the new version on a spare port with an empty data folder; it must answer with its version;
+#   4. back up the current program files (update/previous) and the statistics (update/stats-before-<v>.db);
+#   5. put the new files in place and restart: this (old) program starts the new one on the real port and waits
+#      for it to answer. If it does, the new version takes over; if not, the old files go back and the old
+#      version starts again, and the settings say why.
+# Settings, statistics and lists are never touched.
+RELEASE_DL = "https://github.com/Mrgabriel88/qbt-stats/releases/download/"
+# GitHub sends release downloads on to its file servers; a redirect anywhere else is refused
+RELEASE_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
+VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
+# The key releases are signed with (scripts/sign_release.py). It never leaves the maintainer's computer, so someone
+# who gets into the GitHub account or the release workflow still can't publish an update that installs.
+RELEASE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBgDMtZ072hOthNnISclQwAy5uczY+HUtVK50IKvfBzy qbt-stats release signing"
+RELEASE_SIG_NAMESPACE = "qbt-stats-release"
+UPDATE_DIR = DATA_DIR / "update"
+UPDATE = {"state": "idle", "message": "", "to": None}   # idle, downloading, verifying, testing, installing, restarting, failed
+UPDATE_LOCK = threading.Lock()
+UPDATE_RESTART = threading.Event()
+PAUSED = threading.Event()        # set while an update hands over: the collector and sampler stop recording
+COLLECT_LOCK = threading.Lock()   # held while the collector writes, so a handover waits for it to finish
+
+
+def can_self_update():
+    return install_kind() == "installer" and os.access(HERE, os.W_OK)
+
+
+def update_status():
+    try:
+        last = json.loads((UPDATE_DIR / "result.json").read_text())
+    except (OSError, ValueError):
+        last = None
+    return {**UPDATE, "current": __version__, "last": last}
+
+
+def update_step(state, message):
+    UPDATE.update(state=state, message=message)
+    log("update:", message)
+
+
+class _GitHubOnly(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        u = urllib.parse.urlsplit(newurl)
+        same = u.hostname == urllib.parse.urlsplit(RELEASE_DL).hostname and u.scheme == urllib.parse.urlsplit(RELEASE_DL).scheme
+        if not same and (u.scheme != "https" or u.hostname not in RELEASE_HOSTS):
+            raise ValueError(f"The download was sent on to {u.hostname}, which isn't GitHub, so it wasn't used.")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _download(url, limit):
+    if not url.startswith(RELEASE_DL):
+        raise ValueError("The download isn't from qbt-stats' GitHub releases, so it wasn't used.")
+    req = urllib.request.Request(url, headers={"User-Agent": f"qbt-stats/{__version__}"})
+    with urllib.request.build_opener(_GitHubOnly).open(req, timeout=60) as r:
+        data = r.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("The download is much bigger than expected, so it wasn't used.")
+    return data
+
+
+# Ed25519 signature check (RFC 8032), for the release signature. Python has none built in; checking is all it needs.
+_P = 2 ** 255 - 19
+_L = 2 ** 252 + 27742317777372353535851937790883648493
+_D = -121665 * pow(121666, _P - 2, _P) % _P
+_SQRT_M1 = pow(2, (_P - 1) // 4, _P)
+
+
+def _ed_x(y, sign):
+    if y >= _P:
+        return None
+    x2 = (y * y - 1) * pow(_D * y * y + 1, _P - 2, _P) % _P
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (_P + 3) // 8, _P)
+    if (x * x - x2) % _P:
+        x = x * _SQRT_M1 % _P
+    if (x * x - x2) % _P:
+        return None
+    return _P - x if (x & 1) != sign else x
+
+
+def _ed_point(b):
+    y = int.from_bytes(b, "little")
+    x = _ed_x(y & ((1 << 255) - 1), y >> 255)
+    return None if x is None else (x, y & ((1 << 255) - 1), 1, x * (y & ((1 << 255) - 1)) % _P)
+
+
+def _ed_add(a, b):
+    p1 = (a[1] - a[0]) * (b[1] - b[0]) % _P
+    p2 = (a[1] + a[0]) * (b[1] + b[0]) % _P
+    p3 = 2 * a[3] * b[3] * _D % _P
+    p4 = 2 * a[2] * b[2] % _P
+    e, f, g, h = p2 - p1, p4 - p3, p4 + p3, p2 + p1
+    return e * f % _P, g * h % _P, f * g % _P, e * h % _P
+
+
+def _ed_mul(n, pt):
+    q = (0, 1, 1, 0)
+    while n:
+        if n & 1:
+            q = _ed_add(q, pt)
+        pt, n = _ed_add(pt, pt), n >> 1
+    return q
+
+
+_ED_G = _ed_point((4 * pow(5, _P - 2, _P) % _P).to_bytes(32, "little"))
+
+
+def ed25519_ok(public, message, signature):
+    if len(public) != 32 or len(signature) != 64:
+        return False
+    a, r = _ed_point(public), _ed_point(signature[:32])
+    s = int.from_bytes(signature[32:], "little")
+    if not a or not r or s >= _L:
+        return False
+    h = int.from_bytes(hashlib.sha512(signature[:32] + public + message).digest(), "little") % _L
+    left, right = _ed_mul(s, _ED_G), _ed_add(r, _ed_mul(h, a))
+    return (left[0] * right[2] - right[0] * left[2]) % _P == 0 and (left[1] * right[2] - right[1] * left[2]) % _P == 0
+
+
+def _ssh_strings(b):
+    out = []
+    while b:
+        n = int.from_bytes(b[:4], "big")
+        if len(b) < 4 + n:
+            raise ValueError("short")
+        out.append(b[4:4 + n])
+        b = b[4 + n:]
+    return out
+
+
+def ssh_signature_ok(message, armored, public_key, namespace):
+    """Check an `ssh-keygen -Y sign` signature (an Ed25519 key) of `message` against this public key."""
+    try:
+        lines = [ln.strip() for ln in armored.strip().splitlines()]
+        if lines[0] != "-----BEGIN SSH SIGNATURE-----" or lines[-1] != "-----END SSH SIGNATURE-----":
+            return False
+        blob = base64.b64decode("".join(lines[1:-1]), validate=True)
+        if blob[:6] != b"SSHSIG" or int.from_bytes(blob[6:10], "big") != 1:
+            return False
+        key, ns, reserved, alg, sig = _ssh_strings(blob[10:])
+        if key != base64.b64decode(public_key.split()[1]) or ns != namespace.encode() or alg not in (b"sha512", b"sha256"):
+            return False
+        (ktype, kraw), (stype, sraw) = _ssh_strings(key), _ssh_strings(sig)
+        if ktype != b"ssh-ed25519" or stype != b"ssh-ed25519":
+            return False
+        signed = b"SSHSIG" + b"".join(len(x).to_bytes(4, "big") + x for x in
+                                      (ns, reserved, alg, hashlib.new(alg.decode(), message).digest()))
+        return ed25519_ok(kraw, signed, sraw)
+    except Exception:
+        return False
+
+
+def release_files(install_py):
+    """The program files a release installs: the FILES list in its install.py (read, never run)."""
+    for node in ast.parse(install_py).body:
+        if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == "FILES" for t in node.targets):
+            files = ast.literal_eval(node.value)
+            ok = [f for f in files if isinstance(f, str) and f and not f.startswith(("/", "\\"))
+                  and ".." not in Path(f).parts and ":" not in f]
+            if "qbt_stats.py" in ok and len(ok) == len(files):
+                return ok
+    return None
+
+
+def free_port():
+    with socket.socket() as sk:
+        sk.bind(("127.0.0.1", 0))
+        return sk.getsockname()[1]
+
+
+def wait_for_version(port, version, proc, seconds):
+    """Wait for qbt-stats on this port to answer with this version; False when it stops or takes too long."""
+    end = time.time() + seconds
+    while time.time() < end:
+        if proc.poll() is not None:
+            return False
+        try:
+            req = urllib.request.Request(f"http://127.0.0.1:{port}/api/version", headers={"Host": f"localhost:{port}"})
+            with urllib.request.urlopen(req, timeout=3) as r:
+                if json.loads(r.read()).get("version") == version:
+                    return True
+        except Exception:
+            pass
+        time.sleep(0.5)
+    return False
+
+
+def dry_run(folder, version):
+    """Start the new version from `folder` on a spare port with an empty data folder: it must answer."""
+    with tempfile.TemporaryDirectory(prefix="qbt-stats-test-") as tmp:
+        for name in ("asn.db", "vpn-ipv4.txt", "datacenter-ipv4.txt"):   # saves it downloading the lists again
+            if (DATA_DIR / name).exists():
+                try:
+                    os.link(DATA_DIR / name, Path(tmp) / name)
+                except OSError:
+                    shutil.copy2(DATA_DIR / name, Path(tmp) / name)
+        port = free_port()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("QBT_")}
+        env.update(QBT_STATS_DIR=tmp, QBT_STATS_PORT=str(port), QBT_STATS_NOTIFY="0", QBT_STATS_ALERTS="0",
+                   QBT_STATS_UPDATE_CHECK="0", QBT_STATS_LAN="0", QBT_URL="http://127.0.0.1:9")
+        logf = open(Path(tmp) / "test.log", "w+")
+        proc = subprocess.Popen([sys.executable, str(folder / "qbt_stats.py")], env=env, cwd=tmp,
+                                stdout=logf, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+        try:
+            ok = wait_for_version(port, version, proc, 60)
+        finally:
+            proc.terminate()
+            try:
+                proc.wait(10)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+        logf.seek(0)
+        tail = logf.read()[-600:].strip()
+        logf.close()
+        if not ok:
+            raise ValueError(f"qbt-stats {version} didn't start in a test run, so nothing was changed." +
+                             (f" Its last words: {tail}" if tail else ""))
+
+
+def start_update():
+    with UPDATE_LOCK:
+        if UPDATE["state"] not in ("idle", "failed"):
+            raise ValueError("An update is already running.")
+        if not can_self_update():
+            raise ValueError("This copy can't update itself (installed with Homebrew, Docker or git). "
+                             "Update it the way it was installed.")
+        info = check_release(300)
+        if not info["newer"]:
+            raise ValueError("You already have the newest version.")
+        rel = info["latest"]
+        UPDATE.update(state="downloading", message=f"Getting qbt-stats {rel['version']} …", to=rel["version"])
+    threading.Thread(target=run_update, args=(rel,), daemon=True, name="update").start()
+    return update_status()
+
+
+def run_update(rel):
+    try:
+        install_update(rel)
+    except Exception as e:
+        UPDATE.update(state="failed", message=str(e))
+        log("update failed:", e)
+        shutil.rmtree(UPDATE_DIR / "new", ignore_errors=True)
+
+
+def install_update(rel):
+    v, assets = rel["version"], rel.get("assets") or {}
+    name = f"qbt-stats-{v}"
+    if not VERSION_RE.match(v):
+        raise ValueError("The release has an unexpected version name, so it wasn't used.")
+    if not RELEASE_KEY or "SHA256SUMS" not in assets or "SHA256SUMS.sig" not in assets:
+        raise ValueError(f"qbt-stats {v} isn't signed (yet), so it can't be checked. "
+                         "Try again later, or update the usual way.")
+    if f"{name}.tar.gz" not in assets:
+        raise ValueError(f"qbt-stats {v} has no download to update from.")
+    update_step("downloading", f"Downloading qbt-stats {v} …")
+    data = _download(assets[f"{name}.tar.gz"], 50_000_000)
+    sums_raw = _download(assets["SHA256SUMS"], 100_000)
+    sig = _download(assets["SHA256SUMS.sig"], 10_000).decode("ascii", "replace")
+
+    update_step("verifying", "Checking the release's signature and the download's checksum …")
+    if not ssh_signature_ok(sums_raw, sig, RELEASE_KEY, RELEASE_SIG_NAMESPACE):
+        raise ValueError(f"qbt-stats {v} isn't signed with the qbt-stats release key, so it wasn't used. "
+                         "If this keeps happening, tell the project on GitHub.")
+    sums = sums_raw.decode("utf-8", "replace")
+    want = next((ln.split()[0].lower() for ln in sums.splitlines()
+                 if ln.split() and ln.split()[-1].lstrip("*") == f"{name}.tar.gz"), None)
+    if not want or hashlib.sha256(data).hexdigest() != want:
+        raise ValueError("The download doesn't match the release's checksum, so it wasn't used.")
+    stage = UPDATE_DIR / "new"
+    shutil.rmtree(stage, ignore_errors=True)
+    stage.mkdir(parents=True)
+    with tarfile.open(fileobj=io.BytesIO(data), mode="r:gz") as tar:
+        members = {m.name: m for m in tar.getmembers() if m.isfile()}
+        inst = members.get(f"{name}/install.py")
+        files = release_files(tar.extractfile(inst).read().decode()) if inst else None
+        if not files:
+            raise ValueError(f"qbt-stats {v} doesn't list its program files, so it wasn't installed.")
+        for f in files:
+            m = members.get(f"{name}/{f}")
+            if not m:
+                raise ValueError(f"{f} is missing from qbt-stats {v}, so it wasn't installed.")
+            (stage / f).parent.mkdir(parents=True, exist_ok=True)
+            (stage / f).write_bytes(tar.extractfile(m).read())
+
+    update_step("testing", f"Test run of qbt-stats {v} …")
+    dry_run(stage, v)
+
+    update_step("installing", "Backing up and putting the new files in place …")
+    back = UPDATE_DIR / "previous"
+    shutil.rmtree(back, ignore_errors=True)
+    mine = {str(p.relative_to(HERE)) for p in [HERE / "qbt_stats.py", HERE / "dashboard.html", HERE / "world.json",
+                                               *(HERE / "static").glob("**/*")] if p.is_file()}
+    for f in sorted(mine | set(files)):
+        if (HERE / f).is_file():
+            (back / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(HERE / f, back / f)
+    for old in UPDATE_DIR.glob("stats-before-*.db"):
+        old.unlink()
+    src, dst = sqlite3.connect(DB_PATH, timeout=30), sqlite3.connect(UPDATE_DIR / f"stats-before-{v}.db")
+    with dst:
+        src.backup(dst)
+    src.close()
+    dst.close()
+    (UPDATE_DIR / "pending.json").write_text(json.dumps({"from": __version__, "to": v, "at": int(time.time()),
+                                                          "backup": sorted(mine | set(files))}))
+    for f in files:
+        (HERE / f).parent.mkdir(parents=True, exist_ok=True)
+        tmp = (HERE / f).with_name((HERE / f).name + ".new")
+        shutil.copy2(stage / f, tmp)
+        os.replace(tmp, HERE / f)
+    shutil.rmtree(stage, ignore_errors=True)
+    update_step("restarting", f"Starting qbt-stats {v} …")
+    threading.Timer(0.5, lambda: (UPDATE_RESTART.set(), RESTART.set(), SERVER.shutdown())).start()
+
+
+def hand_over():
+    """After the web server stopped: start the new version on the real port and keep it if it answers; else
+    put the old files back. Either way restart_process() then starts the version that stays."""
+    try:
+        job = json.loads((UPDATE_DIR / "pending.json").read_text())
+    except (OSError, ValueError):
+        return
+    PAUSED.set()
+    with COLLECT_LOCK:   # the old collector finishes what it was writing, then stops
+        pass
+    env = {k: v for k, v in os.environ.items() if not k.startswith("QBT_") or k in ENV_FIXED}
+    proc = subprocess.Popen([sys.executable] + sys.argv, env=env, stdin=subprocess.DEVNULL,
+                            stdout=sys.stdout, stderr=sys.stderr)
+    ok = wait_for_version(PORT, job["to"], proc, 90)
+    proc.terminate()
+    try:
+        proc.wait(15)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+    result = {"from": job["from"], "to": job["to"], "at": int(time.time()), "ok": ok}
+    if not ok:
+        back = UPDATE_DIR / "previous"
+        for f in job.get("backup", []):
+            if (back / f).is_file():
+                tmp = (HERE / f).with_name((HERE / f).name + ".old")
+                shutil.copy2(back / f, tmp)
+                os.replace(tmp, HERE / f)
+        result["error"] = f"qbt-stats {job['to']} didn't answer after the restart, so {job['from']} was put back."
+        log("update:", result["error"])
+    else:
+        log(f"update: qbt-stats {job['to']} answers; it takes over")
+    (UPDATE_DIR / "result.json").write_text(json.dumps(result))
+    (UPDATE_DIR / "pending.json").unlink(missing_ok=True)
 
 
 # ---------------------------------------------------------------- data cap
@@ -2150,6 +2578,22 @@ def upload_shares(con, dim, keys, days=30):
     return {k: (got.get(k) or 0) / total if total else 0 for k in keys}, total
 
 
+ISP_CC = {"n": -1, "map": {}}
+
+
+def isp_countries(con):
+    """Where each provider seen so far is registered (its ASN's country), for a flag next to its name.
+    Worked out again only when new providers turn up."""
+    keys = [r[0] for r in con.execute("SELECT key FROM labels WHERE dim = 'isp'") if str(r[0]).isdigit()]
+    if len(keys) != ISP_CC["n"]:
+        ISP_CC["map"] = {}
+        for i in range(0, len(keys), 900):   # SQLite's limit on ? per query
+            ISP_CC["map"].update({a: cc.lower() for a, (_, cc) in asn_names(keys[i:i + 900]).items()
+                                  if cc and len(cc) == 2 and cc.isalpha()})
+        ISP_CC["n"] = len(keys)
+    return ISP_CC["map"]
+
+
 def asn_names(asns):
     if not asns or not (DATA_DIR / "asn.db").exists():
         return {}
@@ -2434,59 +2878,115 @@ def speed_first():
 FAME_UNITS = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}
 
 
+def fame_period(p):
+    """'all', a year ('2026') or a month ('2026-11') -> (the period, its first hour, its end) in local time."""
+    m = re.fullmatch(r"(\d{4})(?:-(\d{2}))?", p or "")
+    if not m or not 1 <= int(m[2] or 1) <= 12:
+        return "all", 0, 1 << 40
+    y, mo = int(m[1]), int(m[2]) if m[2] else None
+    ny, nm = (y + 1, 1) if not mo or mo == 12 else (y, mo + 1)
+    t = lambda yy, mm: int(time.mktime((yy, mm, 1, 0, 0, 0, 0, 0, -1)))
+    return m[0], t(y, mo or 1), t(ny, nm)
+
+
 def hall_of_fame(q):
-    """Top 100 days (or weeks / months) for each record, plus where the current one stands."""
+    """Top 100 days (or weeks / months) for each record, plus where the current one stands; the top torrents,
+    countries and providers; and a recap. All for a period: all time, a year or a month."""
     unit = q.get("unit") if q.get("unit") in FAME_UNITS else "day"
     fmt = FAME_UNITS[unit]
+    period, p0, p1 = fame_period(q.get("period"))
     fsql, fargs = torrent_filter(q)
     con = db()
     meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
     now = int(time.time())
     cur = time.strftime(fmt, time.localtime(now))
     k = f"strftime('{fmt}', hour, 'unixepoch', 'localtime')"
+    W = "hour >= ? AND hour < ?"   # every query: inside the period
+    P = [p0, p1]
 
     def rank(sql, args=(), at=None):
         # at: an SQL column with the moment the value happened (for peaks); SQLite takes it from the MAX() row
-        rows = [dict(x) for x in con.execute(sql.format(k=k, at=at or "NULL"), list(args))]
+        rows = [dict(x) for x in con.execute(sql.format(k=k, at=at or "NULL", W=W), P + list(args))]
         rows = [r for r in rows if r["v"]]
         rows.sort(key=lambda r: -r["v"])
         pos = next((i for i, r in enumerate(rows) if r["k"] == cur), None)
         return {"top": rows[:100], "count": len(rows),
                 "current": {"rank": pos + 1, "v": rows[pos]["v"]} if pos is not None else None}
 
+    months = [r[0] for r in con.execute("SELECT DISTINCT strftime('%Y-%m', hour, 'unixepoch', 'localtime') m "
+                                        "FROM torrent_hour ORDER BY m DESC")]
     out = {"unit": unit, "current": cur, "now": now, "since": int(meta.get("since", now)),
-           "fame_since": int(meta.get("fame_since", now)), "filtered": bool(fsql)}
-    th = f"FROM torrent_hour WHERE 1{fsql} GROUP BY k"
+           "fame_since": int(meta.get("fame_since", now)), "filtered": bool(fsql), "period": period,
+           "p0": p0, "p1": p1, "months": months}
+    th = f"FROM torrent_hour WHERE {{W}}{fsql} GROUP BY k"
     out["upload"] = rank(f"SELECT {{k}} k, MIN(hour) t0, SUM(up) v {th}", fargs)
     out["download"] = rank(f"SELECT {{k}} k, MIN(hour) t0, SUM(down) v {th}", fargs)
     out["transfer"] = rank(f"SELECT {{k}} k, MIN(hour) t0, SUM(up) + SUM(down) v {th}", fargs)
     out["torrents_active"] = rank(f"SELECT {{k}} k, MIN(hour) t0, COUNT(DISTINCT hash) v FROM torrent_hour "
-                                  f"WHERE up > 0{fsql} GROUP BY k", fargs)
-    out["peers_peak"] = rank("SELECT {k} k, hour t0, MAX(peers_max) v, {at} at, hour h FROM peers_hour GROUP BY k",
-                             at="peers_max_at")
-    out["peers_new"] = rank("SELECT {k} k, MIN(hour) t0, SUM(conns) v FROM dim_hour WHERE dim = 'kind' GROUP BY k")
+                                  f"WHERE {{W}} AND up > 0{fsql} GROUP BY k", fargs)
+    out["peers_peak"] = rank("SELECT {k} k, hour t0, MAX(peers_max) v, {at} at, hour h FROM peers_hour "
+                             "WHERE {W} GROUP BY k", at="peers_max_at")
+    out["peers_new"] = rank("SELECT {k} k, MIN(hour) t0, SUM(conns) v FROM dim_hour WHERE {W} AND dim = 'kind' GROUP BY k")
     out["countries"] = rank("SELECT {k} k, MIN(hour) t0, COUNT(DISTINCT key) v FROM dim_hour "
-                            "WHERE dim = 'country' AND up > 0 AND key != '??' GROUP BY k")
-    out["up_peak"] = rank("SELECT {k} k, hour t0, MAX(up_max) v, {at} at, hour h FROM speed_hour GROUP BY k",
-                          at="up_max_at")
-    out["dl_peak"] = rank("SELECT {k} k, hour t0, MAX(dl_max) v, {at} at, hour h FROM speed_hour GROUP BY k",
-                          at="dl_max_at")
-    out["tot_peak"] = rank("SELECT {k} k, hour t0, MAX(tot_max) v, {at} at, hour h FROM speed_hour GROUP BY k",
-                           at="tot_max_at")
+                            "WHERE {W} AND dim = 'country' AND up > 0 AND key != '??' GROUP BY k")
+    for name, col in (("up_peak", "up_max"), ("dl_peak", "dl_max"), ("tot_peak", "tot_max")):
+        out[name] = rank(f"SELECT {{k}} k, hour t0, MAX({col}) v, {{at}} at, hour h FROM speed_hour WHERE {{W}} GROUP BY k",
+                         at=f"{col}_at")
     # average speed only counts time qBittorrent was running; skip units with under an hour of samples
     out["up_avg"] = rank("SELECT {k} k, MIN(hour) t0, SUM(up_sum) * 1.0 / SUM(samples) v, SUM(samples) n "
-                         "FROM speed_hour GROUP BY k HAVING SUM(samples) >= 3600")
-    out["blocked"] = rank("SELECT {k} k, MIN(hour) t0, SUM(n) v FROM blocked_hour GROUP BY k")
+                         "FROM speed_hour WHERE {W} GROUP BY k HAVING SUM(samples) >= 3600")
+    out["blocked"] = rank("SELECT {k} k, MIN(hour) t0, SUM(n) v FROM blocked_hour WHERE {W} GROUP BY k")
+
+    # top torrents: all time = qBittorrent's own totals (also from before qbt-stats); a year or month = recorded
     ft, fa = (fsql.replace(" AND hash", " WHERE hash"), fargs) if fsql else ("", [])
-    out["top_torrents"] = [dict(x) for x in con.execute(
-        f"SELECT hash, name, size, uploaded v, ratio FROM torrents{ft} ORDER BY uploaded DESC LIMIT 100", fa)]
+    if period == "all":
+        out["top_torrents"] = [dict(x) for x in con.execute(
+            f"SELECT hash, name, size, uploaded v, ratio FROM torrents{ft} ORDER BY uploaded DESC LIMIT 100", fa)]
+    else:
+        out["top_torrents"] = [dict(x) for x in con.execute(
+            f"SELECT h.hash, COALESCE(t.name, 'A removed torrent') name, t.size, SUM(h.up) v, t.ratio FROM torrent_hour h "
+            f"LEFT JOIN torrents t ON t.hash = h.hash WHERE h.{W}{fsql.replace(' AND hash', ' AND h.hash')} "
+            "GROUP BY h.hash HAVING SUM(h.up) > 0 ORDER BY v DESC LIMIT 100", P + list(fargs))]
     out["top_ratio"] = [dict(x) for x in con.execute(
         f"SELECT hash, name, size, uploaded, ratio v FROM torrents{ft}{' AND' if ft else ' WHERE'} size > 0 "
         "ORDER BY ratio DESC LIMIT 100", fa)]
-    out["top_countries"] = [dict(x) for x in con.execute(
-        "SELECT h.key, COALESCE(l.name, h.key) name, SUM(h.up) v, SUM(h.conns) conns FROM dim_hour h "
-        "LEFT JOIN labels l ON l.dim = 'country' AND l.key = h.key WHERE h.dim = 'country' AND h.key != '??' "
-        "GROUP BY h.key HAVING SUM(h.up) > 0 ORDER BY v DESC LIMIT 100")]
+    # top countries and providers, by upload and by download
+    for dim, name in (("country", "countries"), ("isp", "isps")):
+        for f in ("up", "down"):
+            rows = con.execute(f"SELECT key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour "
+                               f"WHERE {W} AND dim = ? AND key NOT IN ('??', '?') GROUP BY key HAVING SUM({f}) > 0 "
+                               f"ORDER BY SUM({f}) DESC LIMIT 100", P + [dim]).fetchall()
+            out[f"top_{name}_{f}"] = _labelled(con, rows, dim)
+
+    # the fastest single connections of the period: to which country / provider, and from which
+    for dim, name in (("country", "countries"), ("isp", "isps")):
+        for f in ("up", "dl"):
+            rows = con.execute(f"SELECT key, MAX({f}_max) v, {f}_at at FROM fast_day WHERE {f}_at >= ? AND {f}_at < ? "
+                               f"AND dim = ? AND {f}_max > 0 GROUP BY key ORDER BY v DESC LIMIT 100", P + [dim]).fetchall()
+            out[f"fast_{name}_{f}"] = _labelled(con, rows, dim)
+    out["fast_since"] = int(meta.get("fast_since", now))
+
+    # the recap: the period in a few numbers
+    tot = con.execute(f"SELECT SUM(up), SUM(down), COUNT(DISTINCT CASE WHEN up > 0 THEN hash END) FROM torrent_hour "
+                      f"WHERE {W}{fsql}", P + list(fargs)).fetchone()
+    day = con.execute(f"SELECT date(hour, 'unixepoch', 'localtime') d, MIN(hour) t0, SUM(up) v FROM torrent_hour "
+                      f"WHERE {W}{fsql} GROUP BY d ORDER BY v DESC LIMIT 1", P + list(fargs)).fetchone()
+    days = con.execute(f"SELECT COUNT(DISTINCT date(hour, 'unixepoch', 'localtime')) FROM torrent_hour "
+                       f"WHERE {W} AND up > 0{fsql}", P + list(fargs)).fetchone()[0]
+    peak = con.execute(f"SELECT up_max, up_max_at, hour FROM speed_hour WHERE {W} ORDER BY up_max DESC LIMIT 1", P).fetchone()
+    dims = {d: con.execute(f"SELECT COUNT(DISTINCT key) FROM dim_hour WHERE {W} AND dim = ? AND up > 0 "
+                           "AND key NOT IN ('??', '?')", P + [d]).fetchone()[0] for d in ("country", "isp")}
+    conns = con.execute(f"SELECT SUM(conns) FROM dim_hour WHERE {W} AND dim = 'kind'", P).fetchone()[0]
+    first = con.execute(f"SELECT MIN(hour), MAX(hour) FROM torrent_hour WHERE {W}", P).fetchone()
+    streak = streaks(con, p0, p1)[0]
+    hr = con.execute(f"SELECT CAST(strftime('%H', hour, 'unixepoch', 'localtime') AS INTEGER) h, SUM(up) v FROM torrent_hour "
+                     f"WHERE {W}{fsql} GROUP BY h ORDER BY v DESC LIMIT 1", P + list(fargs)).fetchone()
+    out["recap"] = {"up": tot[0] or 0, "down": tot[1] or 0, "torrents": tot[2] or 0, "active_days": days,
+                    "best_day": dict(day) if day and day["v"] else None,
+                    "peak": {"v": peak[0], "at": peak[1] or peak[2]} if peak and peak[0] else None,
+                    "countries": dims["country"], "isps": dims["isp"], "conns": conns or 0,
+                    "first": first[0], "last": first[1], "streak": streak,
+                    "peak_hour": hr[0] if hr and hr[1] else None}
     con.close()
     return out
 
@@ -2527,6 +3027,34 @@ def do_action(body, qbt):
     return {"ok": True, "count": len(hashes)}
 
 
+def streaks(con, p0=0, p1=1 << 40):
+    """The seeding streak in days -> (longest, current). It keeps going while qBittorrent runs, with or without
+    upload, and only breaks after 24 hours or more without qBittorrent running. Hours from before uptime was
+    recorded count as running when something was uploaded."""
+    hours = {h for (h,) in con.execute("SELECT hour FROM uptime_hour WHERE hour >= ? AND hour < ? "
+                                       "AND connected + firewalled + disconnected > 0", (p0, p1))}
+    first_up = con.execute("SELECT MIN(hour) FROM uptime_hour").fetchone()[0]
+    hours |= {h for (h,) in con.execute("SELECT DISTINCT hour FROM torrent_hour WHERE hour >= ? AND hour < ? AND up > 0 "
+                                        "AND hour < ?", (p0, p1, first_up if first_up is not None else 1 << 40))}
+    if not hours:
+        return 0, 0
+    day = lambda t: datetime.date.fromtimestamp(t)
+    runs, start, prev = [], None, None
+    for h in sorted(hours):
+        if start is None or h - prev - 3600 >= 86400:   # 24 h or more without qBittorrent: a new streak
+            if start is not None:
+                runs.append((start, prev))
+            start = h
+        prev = h
+    runs.append((start, prev))
+    length = lambda a, b: (day(b) - day(a)).days + 1
+    best = max(length(a, b) for a, b in runs)
+    a, b = runs[-1]
+    now = time.time()
+    current = length(a, now) if now - (b + 3600) < 86400 and p1 > now else 0
+    return best, current
+
+
 def records(con, fsql="", fargs=()):
     """All-time bests from the recorded history (not limited to the selected period)."""
     out = {}
@@ -2541,22 +3069,13 @@ def records(con, fsql="", fargs=()):
     out["best_week"] = dict(wk) if wk else None
     sp = con.execute("SELECT hour, up_max, up_max_at FROM speed_hour ORDER BY up_max DESC LIMIT 1").fetchone()
     out["peak_speed"] = dict(sp) if sp else None
+    dl = con.execute("SELECT hour, dl_max, dl_max_at FROM speed_hour WHERE dl_max > 0 ORDER BY dl_max DESC LIMIT 1").fetchone()
+    out["peak_dl"] = dict(dl) if dl else None
     top = con.execute("SELECT hash, name, uploaded, ratio FROM torrents ORDER BY uploaded DESC LIMIT 1").fetchone()
     out["top_torrent"] = dict(top) if top else None
     ratio = con.execute("SELECT hash, name, ratio FROM torrents WHERE size > 0 ORDER BY ratio DESC LIMIT 1").fetchone()
     out["top_ratio"] = dict(ratio) if ratio else None
-    # longest run of consecutive days with any upload
-    days = [r[0] for r in con.execute(f"SELECT DISTINCT date(hour, 'unixepoch', 'localtime') d FROM torrent_hour "
-                                      f"WHERE up > 0{fsql} ORDER BY d", list(fargs))]
-    best = cur = 0
-    prev = None
-    for d in days:
-        t = time.mktime(time.strptime(d, "%Y-%m-%d"))
-        cur = cur + 1 if prev is not None and round((t - prev) / 86400) == 1 else 1
-        best, prev = max(best, cur), t
-    today = time.strftime("%Y-%m-%d")
-    out["streak_best"] = best
-    out["streak_now"] = cur if days and days[-1] == today else 0
+    out["streak_best"], out["streak_now"] = streaks(con)
     country = con.execute("SELECT h.key, COALESCE(l.name, h.key) name, SUM(h.up) v FROM dim_hour h LEFT JOIN labels l "
                           "ON l.dim = h.dim AND l.key = h.key WHERE h.dim = 'country' AND h.key NOT IN ('??') "
                           "GROUP BY h.key ORDER BY v DESC LIMIT 1").fetchone()
@@ -2705,7 +3224,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send(200, "application/json", json.dumps(res).encode())
             routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
-                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/dimsearch": lambda: dim_search(q), "/api/update": lambda: check_release(60 if q.get("force") else 3600), "/api/fame": lambda: hall_of_fame(q),
+                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/dimsearch": lambda: dim_search(q), "/api/update": lambda: check_release(60 if q.get("force") else 3600), "/api/update/status": update_status, "/api/fame": lambda: hall_of_fame(q),
                       "/api/version": lambda: {"version": __version__}}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
@@ -2731,7 +3250,8 @@ class Handler(BaseHTTPRequestHandler):
         # other websites can't send without the browser asking this server first (which it never allows).
         origin = self.headers.get("Origin")
         local = self.is_local()
-        allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library") else local
+        allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library",
+                                                        "/api/update/install") else local
         if (not allowed or self.headers.get("X-QBT-Stats") != "1"
                 or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
@@ -2752,6 +3272,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = block_change(body, SERVER_QBT)
             elif self.path == "/api/library":
                 res = library_change(body)
+            elif self.path == "/api/update/install":
+                res = start_update()
             else:
                 return self.send(404, "text/plain", b"not found")
             self.send(200, "application/json", json.dumps(res).encode())
@@ -2831,6 +3353,8 @@ def main():
     save_pending()
     if RESTART.is_set():
         srv.server_close()
+        if UPDATE_RESTART.is_set():
+            hand_over()
         restart_process()
 
 

@@ -1,5 +1,59 @@
 # Changelog
 
+## 0.5.0
+
+Released December 5, 2026.
+
+### New
+
+- **Update from inside the app**: when a new version is out, the settings show an *Update now* button (for copies installed with the installer; Homebrew, Docker and git keep their usual steps). Nothing happens without the click. qbt-stats then:
+  1. downloads the release from this project's GitHub releases only (a download sent on anywhere but GitHub is refused), checks that the release is signed with the qbt-stats release key, and checks the download against the signed checksums. The key never leaves the maintainer's computer, so even someone who got into the GitHub account couldn't publish an update that installs;
+  2. starts the new version in a test run, on a spare port with an empty data folder, and stops if it doesn't answer;
+  3. backs up the current program files and the statistics database (in the data folder, under `update/`);
+  4. puts the new files in place and restarts. If the new version doesn't answer within 90 seconds, the old files go back and the old version starts again; the settings say what happened.
+
+  Settings and statistics are never changed by an update. The page follows each step and reloads when the new version runs. Coming from 0.4.0 or older, install 0.5.0 the usual way once; from then on, updates work from the app.
+- **Recap of a year or month** in the Hall of Fame (the "Wrapped" idea): choose *All time*, a year or a month at the top. A recap shows the upload and download, the best day, the fastest upload, the days uploading, how many countries and providers you reached, the top country and torrent, and the top provider you uploaded to and the one you downloaded from. Every list below follows the chosen period.
+- **Share the recap as an image**: *Share as image* on the Hall of Fame recap makes a picture (1080 × 1350, the 4:5 format Reddit and Instagram show best) of the chosen year, month or all time, to save, copy or share from a phone. Type a name to show on it, so your friends know whose it is; without one it says *Anonymous seeder*. The name stays in your browser. The top torrent's name is left out unless you tick it, since a name says what you share. The picture is made in your browser; nothing is uploaded.
+- **Find a torrent** (🔍 in the header, or press `/` or ⌘K / Ctrl+K): type part of a name, pick a torrent, and its statistics open, from any tab.
+- **Fastest connections** in the Hall of Fame: the fastest single peer per country and per provider, with its speed and when, in a small menu: upload to a country, download from a country, upload to a provider, download from a provider. Follows the chosen period. qBittorrent reports each peer's speed, but it wasn't kept before, so this list fills up from this version on.
+- **A flag next to every provider**: the country its network is registered in (from the ISP database), in every list, the Hall of Fame, the details panel and the recap picture. Point at it for the country's name.
+- **Top providers** and **top countries downloaded from** in the Hall of Fame: who received the most of your upload, and who you downloaded the most from.
+
+- **More emoji mode**, all off unless you turn on emoji mode:
+  - 🧛 leechers and 🥸 apps pretending to be another one (Peers); 🔒 private, 🗝 semi-private and 🌍 public trackers.
+  - Live: the upload speed as a vehicle compared with your fastest ever (🐌 🚲 🚗 🚀, 🔥 for a new record), and the connection as weather (☀️ ⛅ ⛈ 😴), also in the uptime of the Health tab.
+  - What a torrent is, before its name: 🎬 movie, 📺 TV show, 🎵 music, 🎧 audiobook, 📖 book, 🎮 game, 🍥 anime, 🐧 Linux, 💿 software. Guessed from the category (radarr, sonarr, lidarr, readarr, or names like Movies and TV) or else from the name (S01E05, 2160p, FLAC …); no emoji when it can't tell.
+  - Library: 🐘 your biggest torrent, 🎯 reached its ratio goal, 🌱 🌳 🏆 by ratio, 🕸 no activity for over a year, 🧟 uploading again after more than a year.
+  - Overview totals: ⬆️ uploaded, ⬇️ downloaded, 📊 ratio, 🚦 torrents with traffic.
+  - Every tab (🏠 Overview, 📡 Live, 🌍 Map, 👥 Peers, 📚 Library, 🩺 Health, 🏆 Hall of Fame), card title, details panel and settings section gets its own emoji, such as 🏋️‍♀️ busiest times, 🗂️ by category, 🏷️ by tag, 🪦 dead weight and 🧢 data cap.
+  - Upload speed: ➡️ average, 🏔️ peak, and the upload limit as 🚧 (a limit is set) or ♾️ (none).
+  - Hall of Fame: an emoji on every recap tile, in the menus (⬆️ uploaded, 🚀 upload, 🤝 new connections …) and the period list (♾️ all time, 📆 a year, ❄️ 💝 🌷 … 🎄 for each month), 🎉 for a new record, 🥈 🥉 when today is close to the top, and 🌳 🏆 for ratios.
+  - Records and recap: 👑 best day, ⚡ best hour, 📅 best week, 🚀 fastest upload, 🛬 fastest download, 💎 most uploaded torrent, 🏆 highest ratio, 🔥 seeding streak (🧊 when it's frozen), the longest streak and busiest hour of a year or month (🦉 night owl, 🐓 early bird), and confetti 🎉 when a day becomes your best ever.
+  - 🔋 🪫 🚨 for the data cap, friendlier empty lists, and a seasonal touch next to the title (🎄 🎆 🎃).
+  - In dark mode, tonight's moon next to the title, in its real phase (🌑 🌒 🌓 🌔 🌕 🌖 🌗 🌘); point at it for the phase and how much is lit.
+  - Emoji stay out of CSV exports.
+- **Torrent birthdays** in emoji mode: 🎂 next to a torrent on the day it was added one or more years ago. Point at it or click it for its age. On a birthday, the Library also shows a *Torrent birthdays* card.
+
+- **Fastest download** in the Overview's records, next to the fastest upload.
+
+### Changed
+
+- **The torrent search only shows where it does something**: on the Library and Live tabs, where it filters every torrent list. Elsewhere it's gone, as it never changed the charts or totals there; use 🔍 to open one torrent's statistics instead. On small phones the header fits on one line again, with the version shown only when an update is available.
+- **One rule for charts: bars for amounts, lines for speeds.** How much was uploaded, downloaded or blocked per hour, day, week or month is now always shown as bars, on the Overview, in the details of a torrent, country or provider, and for blocked attempts. Before, *Transfer over time* switched from bars to a line from 30 days on. Speeds, Live and free disk space stay lines. With many bars, they're grouped into days, weeks or months (at most 120 bars; the corner says *per day*, *per week* …); click a grouped bar or zoom in for the finer view.
+- **Darker blue means more on the map in dark mode too** (it was the other way round there), as in light mode and the busiest-times grid. Thanks to [u/SilverGospel003](https://www.reddit.com/user/SilverGospel003) on Reddit for the idea.
+- **The streak is now a seeding streak**: it keeps going while qBittorrent runs, with or without upload, and only breaks after 24 hours or more without qBittorrent running. Before, a day without upload ended it.
+- **Trackers in the filter menu** are grouped into private, semi-private and public. Private: the torrents carry qBittorrent's private flag. Semi-private: no private flag, but a personal key in the tracker's address (qbt-stats only notes that there is one, never the key). Public: neither.
+- **A tidier Hall of Fame**: 15 cards became 7, each with a small menu, such as *Most data* (uploaded, downloaded, both), *Fastest* (upload, download, both, average) and *Busiest* (peers at once, new connections, countries, torrents, blocked attempts). The menus remember your choice.
+- **A smaller Tracker health card** (Health tab): a menu picks private, semi-private, public or all trackers (private first, as those matter most; the choice is remembered), it shows 10 trackers with *Show all* for the rest, *Working now* and *Failing now* became one *Now* column, and the last error stays on one line (point at it for the whole message).
+- **Traffic per tracker** shows the top 10, with *Show all* for the rest.
+- **Ships at sea** now shows only in emoji mode, in place of the *Connected peers right now* table. Without emoji mode a torrent's details show the table, as before; the two showed the same peers.
+
+### Fixed
+
+- **ⓘ popups on an iPad or phone** showed up in the wrong place when the page was zoomed in with two fingers, and stayed behind when the page scrolled. They now open right next to their ⓘ, stay with it while you scroll, and are kept inside the part of the page you're looking at. Also, the newest versions in an app's ⓘ read on one line again.
+- **Torrents you keep alive** listed torrents as having 0 seeders when their tracker simply doesn't say (seedpool.org answers 0 for everything). A torrent you have completely always has at least one seeder, you, so these now count as unknown: they're left out of the list, and a note names the tracker. In emoji mode, 💀 marks the torrents only you still seed.
+
 ## 0.4.0
 
 Released December 4, 2026.

@@ -57,6 +57,7 @@ def main():
                 "list search": "results" in json.loads(get("/api/dimsearch?dim=isp&f=up&q=tele&period=month")[1]),
                 "backup is a database": get("/api/backup")[1][:16] == b"SQLite format 3\x00",
                 "speed history": all("points" in json.loads(get(f"/api/speed?span={w}")[1]) for w in (300, 86400, 400 * 86400)),
+                "update status": json.loads(get("/api/update/status")[1])["state"] == "idle",
                 "live without qBittorrent is 502": get("/api/live")[0] == 502,
                 "foreign host refused": get("/", host=f"evil.example:{PORT}")[0] == 403,
                 "database created": (Path(d) / "stats.db").exists(),
