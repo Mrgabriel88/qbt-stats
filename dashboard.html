@@ -179,6 +179,48 @@ body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !
 .ver { font-size: 11px; color: var(--text-secondary); border: 1px solid var(--border); border-radius: 999px;
   padding: 1px 7px; margin-left: -4px; align-self: center; font-variant-numeric: tabular-nums; }
 .ver:empty { display: none; }
+/* the instance picker: which qBittorrent the page shows, or All */
+.inst { display: inline-flex; align-items: center; gap: 6px; border: 1px solid var(--border); border-radius: 999px;
+  padding: 2px 4px 2px 10px; background: var(--surface-1); position: relative; max-width: 260px; }
+.inst-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--text-secondary); }
+.inst-dot.bad { box-shadow: 0 0 0 2px var(--surface-1), 0 0 0 3.5px var(--danger); }
+#inst-sel { appearance: none; -webkit-appearance: none; border: 0; background: transparent; color: var(--text-primary);
+  font: inherit; font-size: 13px; font-weight: 600; padding: 3px 16px 3px 0; cursor: pointer; min-width: 0; max-width: 200px;
+  text-overflow: ellipsis; background-image: linear-gradient(45deg, transparent 50%, var(--text-secondary) 50%),
+  linear-gradient(135deg, var(--text-secondary) 50%, transparent 50%);
+  background-position: right 6px center, right 2px center; background-size: 4px 4px; background-repeat: no-repeat; }
+#inst-name { font: inherit; font-size: 13px; font-weight: 600; border: 0; outline: none; background: transparent;
+  color: var(--text-primary); width: 160px; padding: 3px 0; }
+.inst-edit { border: 0; background: none; color: var(--text-secondary); cursor: pointer; font-size: 13px; padding: 2px 6px;
+  border-radius: 999px; }
+.inst-edit:hover, .inst-edit:focus-visible { background: var(--surface-0); color: var(--text-primary); }
+.idot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: 1px; }
+body.multi[data-inst="all"] .act-only[data-glimit] { display: none; }
+/* By instance */
+.ibar { display: flex; height: 12px; border-radius: 6px; overflow: hidden; gap: 2px; margin: 4px 0 2px; background: var(--surface-0); }
+.ibar i { display: block; height: 100%; min-width: 2px; }
+.ibar-l { font-size: 12px; color: var(--text-secondary); margin-top: 8px; }
+/* add / manage instances */
+.if-grid { display: grid; grid-template-columns: 150px 1fr; gap: 8px 12px; align-items: center; margin: 12px 0; }
+.if-grid input[type=text], .if-grid input[type=url], .if-grid input[type=password] { width: 100%; box-sizing: border-box; }
+.if-grid .s-hint { grid-column: 2; margin-top: -4px; }
+.if-logins { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 13px; }
+.if-out { min-height: 1.3em; font-size: 13px; margin-top: 6px; }
+.if-out.ok { color: var(--st-connected); } .if-out.bad { color: var(--danger); }
+.if-warn { font-size: 12.5px; color: var(--danger); margin-top: 4px; }
+details.if-more { margin: 4px 0 8px; font-size: 13px; }
+details.if-more summary { cursor: pointer; color: var(--text-secondary); }
+.im-row { display: grid; grid-template-columns: auto 1fr auto; gap: 6px 10px; align-items: center; padding: 10px 0;
+  border-top: 1px solid var(--grid); }
+.im-row:first-of-type { border-top: 0; }
+.im-row .im-name { font-weight: 600; }
+.im-row .sub { font-size: 12px; }
+.im-acts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: flex-end; }
+.im-sw { display: flex; gap: 4px; grid-column: 2 / 4; flex-wrap: wrap; }
+.im-sw button { width: 18px; height: 18px; border-radius: 50%; border: 2px solid transparent; cursor: pointer; padding: 0; }
+.im-sw button[aria-pressed="true"] { border-color: var(--text-primary); }
+.im-del { grid-column: 2 / 4; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; font-size: 12.5px; }
+@media (max-width: 600px) { .if-grid { grid-template-columns: 1fr; } .if-grid .s-hint { grid-column: 1; } .inst { max-width: 180px; } #inst-sel { max-width: 120px; } }
 .ver.new { color: #fff; background: var(--up); border-color: var(--up); cursor: pointer; }
 .upd-out { font-size: 13px; line-height: 1.5; }
 .upd-beta { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; border: 1px solid currentColor; color: var(--text-secondary); vertical-align: 1px; }
@@ -383,6 +425,7 @@ a.lnk:hover, a.lnk:focus-visible { color: var(--up); text-decoration: underline;
 .toast.bad { border-color: var(--danger); color: var(--danger); }
 dialog { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); color: var(--text-primary); padding: 20px; width: min(500px, 92vw); }
 dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog.wide { width: min(640px, 94vw); }
 #find { width: min(560px, 94vw); padding: 12px; margin-top: 12vh; }
 #find-q { width: 100%; box-sizing: border-box; font: inherit; font-size: 16px; padding: 10px 12px; border-radius: 8px;
   border: 1px solid var(--border); background: var(--surface-0); color: var(--text-primary); }
@@ -471,6 +514,7 @@ body.readonly .act-only { display: none !important; }
 <main>
   <header>
     <img class="logo" src="/static/icon.svg" alt=""><h1>qBittorrent stats</h1><span class="season" id="season" aria-hidden="true"></span><span class="season moon" id="moon" hidden></span><span class="ver" id="ver" title="qbt-stats version"></span>
+    <span class="inst" id="inst" hidden><span class="inst-dot" id="inst-dot" aria-hidden="true"></span><select id="inst-sel" aria-label="Which qBittorrent to show"></select><input id="inst-name" maxlength="40" hidden aria-label="Name of this qBittorrent" spellcheck="false" autocomplete="off"><button class="inst-edit" id="inst-edit" hidden title="Rename" aria-label="Rename this qBittorrent">✎</button></span>
     <nav class="seg" id="tabs" aria-label="Sections">
       <button data-t="overview">Overview</button><button data-t="live">Live</button><button data-t="map">Map</button>
       <button data-t="peers">Peers</button><button data-t="library">Library</button><button data-t="health">Health</button><button data-t="fame">Hall of Fame</button>
@@ -512,6 +556,10 @@ body.readonly .act-only { display: none !important; }
         <div class="card tile"><div class="label"><span class="lbl-e" data-e="📊"></span>Ratio (up ÷ down)</div><div class="value" id="t-ratio">–</div><div class="delta" id="t-ratio-d"></div></div>
         <div class="card tile"><div class="label"><span class="lbl-e" data-e="🚦"></span><span id="t-n-label">Torrents with traffic</span></div><div class="value" id="t-n">–</div><div class="delta" id="t-n-d"></div></div>
       </div>
+    </section>
+    <section class="card off" data-card="ov-inst" data-title="By instance" id="inst-card">
+      <h2><span class="lbl-e" data-e="🧩"></span>By instance <span class="sub" id="inst-card-sub"></span></h2>
+      <div id="inst-bars"></div><div id="inst-table" class="grp-t"></div>
     </section>
     <section class="card off" data-card="ov-cap" data-title="Data cap" id="cap-card">
       <div class="ctl"><h2 style="margin:0">Data cap <span class="sub" id="cap-sub"></span></h2><span class="spacer"></span><span class="sub" id="cap-days"></span></div>
@@ -928,7 +976,7 @@ function showTip(e, html, wide) {
 const hideTip = () => tip.style.display = "none";
 
 // ---- state (kept in the address, so reloads and bookmarks keep the view)
-const DEF = { tab: "overview", p: "week", f: "", m: "up", dd: "90", q: "", from: "", to: "", d: "", u: "day", fy: "all", lw: "300" };
+const DEF = { tab: "overview", p: "week", f: "", m: "up", dd: "90", q: "", from: "", to: "", d: "", u: "day", fy: "all", lw: "300", i: "" };
 const st = { ...DEF };
 const readHash = () => Object.assign(st, DEF, Object.fromEntries(new URLSearchParams(location.hash.slice(1))));
 readHash();
@@ -936,6 +984,20 @@ function setHash() {
   const o = {}; for (const k in st) if (st[k] !== "" && st[k] !== DEF[k]) o[k] = st[k];
   const h = new URLSearchParams(o).toString();
   history.replaceState(null, "", h ? "#" + h : location.pathname + location.search);
+}
+// ---- several qBittorrent instances: the page shows one (st.i = its id) or All ("all"; also when st.i is empty
+// and there are several). Every statistics request carries it as ?i=.
+let INST = { list: [], can_manage: false, max: 10 };
+const instById = id => INST.list.find(x => x.id === +id);
+const curInst = () => st.i || (INST.list.length > 1 ? "all" : "1");
+const multiInst = () => INST.list.length > 1;
+{
+  const VIEWED = /^\/api\/(stats|series|live|speed|dimsearch|fame|torrent|country|isp|ispinfo)\b/, f0 = window.fetch.bind(window);
+  window.fetch = (u, o) => {
+    if (typeof u === "string" && st.i && VIEWED.test(u) && !/[?&]i=/.test(u) && !(o && o.method && o.method !== "GET"))
+      u += (u.includes("?") ? "&" : "?") + "i=" + encodeURIComponent(st.i);
+    return f0(u, o);
+  };
 }
 let data = null, reqId = 0;
 const pressed = (sel, attr, val) => $$(sel + " button").forEach(b => b.setAttribute("aria-pressed", b.dataset[attr] === val));
@@ -1176,8 +1238,27 @@ function setRange(z) {
 }
 
 // =========================================================== OVERVIEW
+function renderInstCard(d) {
+  const card = $("#inst-card"), rows = d.by_instance;
+  card.classList.toggle("off", !rows || rows.length < 2);
+  if (!rows || rows.length < 2) return;
+  const tot = k => rows.reduce((a, r) => a + (r[k] || 0), 0), U = tot("up"), D = tot("down");
+  const nm = r => instById(r.id) || { name: "qBittorrent " + r.id, color: "var(--text-secondary)" };
+  const bar = (k, all) => `<div class="ibar" role="img" aria-label="${k === "up" ? "Uploaded" : "Downloaded"} by instance">` +
+    rows.filter(r => r[k] > 0).map(r => `<i style="width:${(r[k] / all * 100).toFixed(2)}%;background:${esc(nm(r).color)}" title="${esc(nm(r).name)}: ${bytes(r[k])}"></i>`).join("") + "</div>";
+  $("#inst-card-sub").textContent = "(what each qBittorrent did in this period)";
+  $("#inst-bars").innerHTML = (U ? `<div class="ibar-l">Uploaded · ${bytes(U)}</div>` + bar("up", U) : "") +
+    (D ? `<div class="ibar-l">Downloaded · ${bytes(D)}</div>` + bar("down", D) : "");
+  const pc = (v, all) => !all ? "" : ` <span class="sub">${v > 0 && v / all < 0.01 ? "<1" : Math.round(v / all * 100)}%</span>`;
+  $("#inst-table").innerHTML = table(["qBittorrent", "Uploaded", "Downloaded", "Torrents with traffic"], rows.map(r => {
+    const x = nm(r), gone = x.removed ? ' <span class="badge">removed</span>' : "";
+    return [[`<span class="idot" style="background:${esc(x.color)}"></span><a class="lnk" href="#" data-inst-go="${r.id}">${esc(x.name)}</a>${gone}`, x.name],
+      [bytes(r.up) + pc(r.up, U), r.up], [bytes(r.down) + pc(r.down, D), r.down], [num(r.n), r.n]];
+  }));
+}
 function renderOverview() {
   const d = data, t = d.totals, P = d.prev;
+  renderInstCard(d);
   renderCap(d.cap);
   $("#t-up").textContent = bytes(t.up);
   $("#t-down").textContent = bytes(t.down);
@@ -1794,7 +1875,9 @@ function torrentEmoji(t) {
     (g > 0 && (full.ratio ?? 0) >= g ? " " + emo("🎯", "Reached its ratio goal") : "") +
     ((data.revived || []).includes(t.hash) ? " " + emo("🧟", "Back from the dead: uploading again after more than a year") : "");
 }
-const nameCell = t => typeEmoji(t) + `<a class="lnk" href="#" data-open="t:${esc(t.hash)}">${esc(t.name)}</a>` + cake(t) + torrentEmoji(t) +
+const instDot = t => t && t.inst && multiInst() && curInst() === "all" && instById(t.inst)
+  ? `<span class="idot" style="background:${esc(instById(t.inst).color)}" title="${esc(instById(t.inst).name)}"></span>` : "";
+const nameCell = t => instDot(t) + typeEmoji(t) + `<a class="lnk" href="#" data-open="t:${esc(t.hash)}">${esc(t.name)}</a>` + cake(t) + torrentEmoji(t) +
   (t.cat ? ` <a class="badge" href="#" data-filter="cat:${esc(t.cat)}" title="Show only this category">${esc(t.cat)}</a>` : "") +
   (isStopped(t.state) ? ' <span class="badge">paused</span>' : "");
 // ---- ratio goals: a default and per category; progress, and what reached its goal (removable when space is short)
@@ -2480,6 +2563,7 @@ function torrentList(list) {
 // =========================================================== ACTIONS (pause, resume, limits, remove)
 const selected = new Set();
 async function post(path, body) {
+  if (path === "/api/action" && st.i) body = { ...body, i: st.i };
   const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-QBT-Stats": "1" }, body: JSON.stringify(body || {}) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw new Error(j.error || "HTTP " + r.status);
@@ -3051,6 +3135,7 @@ document.addEventListener("keydown", e => {
 });
 addEventListener("hashchange", () => {
   const old = { ...st }; readHash();
+  if (old.i !== st.i) return location.reload();   // another instance: start fresh
   showTab();
   if (old.p !== st.p || old.from !== st.from || old.to !== st.to || old.f !== st.f) load();
   if (st.d && st.d !== old.d) openDetail(st.d); else if (!st.d && old.d) closeDrawer();
@@ -3534,6 +3619,172 @@ easterEgg();
 initFame();
 initLayout();
 showTab();
+// ---- instance picker, rename, add and manage
+const TITLE0 = document.title;
+async function loadInstances() {
+  try { const r = await fetch("/api/instances"); if (!r.ok) throw 0; const j = await r.json(); INST = { ...j, list: j.instances }; } catch { return; }
+  if (st.i && st.i !== "all" && !instById(st.i)) { st.i = ""; setHash(); return location.reload(); }
+  if (st.i === "all" && !multiInst()) { st.i = ""; setHash(); }
+  renderInst();
+}
+function renderInst() {
+  const box = $("#inst"), sel = $("#inst-sel"), cur = curInst(), L = INST.list;
+  box.hidden = !(multiInst() || INST.can_manage);
+  document.body.classList.toggle("multi", multiInst());
+  document.body.dataset.inst = cur;
+  const opt = (v, t, extra = "") => `<option value="${esc(v)}"${String(v) === String(cur) ? " selected" : ""}${extra}>${esc(t)}</option>`;
+  const live = L.filter(x => x.active), past = L.filter(x => !x.active);
+  sel.innerHTML = (multiInst() ? opt("all", "All instances") : "") +
+    live.map(x => opt(x.id, x.name + (x.recording && !x.ok ? "  ⚠" : ""))).join("") +
+    (past.length ? `<optgroup label="Past instances">${past.map(x => opt(x.id, x.name)).join("")}</optgroup>` : "") +
+    (INST.can_manage ? `<optgroup label="──────────">` +
+      (L.length < INST.max ? opt("add", "＋ Add qBittorrent…") : "") + (multiInst() ? opt("manage", "Manage instances…") : "") + `</optgroup>` : "");
+  const x = instById(cur), dot = $("#inst-dot");
+  dot.style.background = cur === "all" ? `conic-gradient(${L.map((y, k) => `${y.color} ${k / L.length * 360}deg ${(k + 1) / L.length * 360}deg`).join(",")})` : x ? x.color : "";
+  dot.classList.toggle("bad", cur === "all" ? L.some(y => y.recording && !y.ok) : !!(x && x.recording && !x.ok));
+  dot.title = cur === "all" ? L.filter(y => y.recording && !y.ok).map(y => y.name + " has a problem").join("\n") : x && x.recording && !x.ok ? (x.error || "qBittorrent doesn't answer") : "";
+  box.title = cur === "all" ? "All your qBittorrents together" : x ? x.name + (x.removed ? " (removed: no longer recording)" : "") : "";
+  $("#inst-edit").hidden = !(INST.can_manage && x);
+  document.title = multiInst() ? `${TITLE0} · ${cur === "all" ? "All" : x ? x.name : ""}` : TITLE0;
+}
+$("#inst-sel").onchange = e => {
+  const v = e.target.value;
+  if (v === "add" || v === "manage") { renderInst(); return v === "add" ? instForm() : manageInstances(); }
+  st.i = v; setHash(); location.reload();
+};
+// rename in place: ✎, type, Enter (Esc keeps the old name)
+function startRename() {
+  const x = instById(curInst()); if (!x || !INST.can_manage) return;
+  const inp = $("#inst-name");
+  $("#inst-sel").hidden = $("#inst-edit").hidden = true; inp.hidden = false; inp.value = x.name; inp.focus(); inp.select();
+}
+async function endRename(save) {
+  const inp = $("#inst-name"), x = instById(curInst()), name = inp.value.trim();
+  if (inp.hidden) return;
+  inp.hidden = true; $("#inst-sel").hidden = false;
+  if (save && x && name && name !== x.name) {
+    try { await post("/api/instances/update", { id: x.id, name }); toast(`Renamed to ${name}`); } catch (e) { toast(e.message, null, true); }
+  }
+  await loadInstances();
+}
+$("#inst-edit").onclick = startRename;
+$("#inst-sel").ondblclick = startRename;
+$("#inst-name").onkeydown = e => { if (e.key === "Enter") { e.preventDefault(); endRename(true); } else if (e.key === "Escape") { e.preventDefault(); endRename(false); } };
+$("#inst-name").onblur = () => endRename(true);
+document.addEventListener("click", e => {
+  const a = e.target.closest("[data-inst-go]"); if (!a) return;
+  e.preventDefault(); st.i = a.dataset.instGo; setHash(); location.reload();
+});
+// add a qBittorrent, or change one's address and login
+const PROBE_TEXT = {
+  ok: v => `✓ Connected: qBittorrent ${v || ""}`,
+  login: () => "qBittorrent didn't accept the login. (qbt-stats tries only once, so qBittorrent doesn't block this computer.)",
+  banned: () => "qBittorrent has blocked this computer for a while after failed logins. Check the login, then try again later.",
+  cert: () => "The address's certificate isn't trusted. For your own seedbox with a self-signed certificate, tick “Trust its certificate”.",
+  down: () => "No answer at this address. Check it, and that qBittorrent's Web UI is on (Tools → Options → Web UI).",
+};
+function instForm(edit) {
+  const d = $("#dlg"), x = edit || {};
+  d.innerHTML = `<h2>${edit ? "Change how qbt-stats reaches " + esc(x.name) : "Add a qBittorrent"}</h2>
+    <p class="note">${edit ? "" : "Another qBittorrent to record, such as a seedbox or one on your NAS. Its statistics are kept in a file of their own; <b>All</b> at the top adds everything up."}</p>
+    <div class="if-grid">
+      ${edit ? "" : `<label for="if-name">Name</label><input type="text" id="if-name" maxlength="40" placeholder="e.g. Seedbox">`}
+      <label for="if-url">Web UI address</label><input type="url" id="if-url" spellcheck="false" autocomplete="off" placeholder="https://box.example.com/qbittorrent" value="${esc(x.url || "")}">
+      <div class="s-hint">As in your browser, including a path if there is one. On your home network, e.g. <code>http://192.168.1.20:8080</code>.</div>
+      <span class="lbl">Sign in</span>
+      <div class="if-logins" role="radiogroup" aria-label="How to sign in">
+        <label><input type="radio" name="if-login" value="key"${x.login === "key" ? " checked" : ""}> API key</label>
+        <label><input type="radio" name="if-login" value="user"${!x.login || x.login === "user" ? " checked" : ""}> User name and password</label>
+        <label><input type="radio" name="if-login" value="none"${x.login === "none" ? " checked" : ""}> No login</label>
+      </div>
+      <label for="if-key" data-if="key">API key</label><input type="password" id="if-key" data-if="key" autocomplete="off" placeholder="${x.login === "key" ? "saved – leave empty to keep it" : "Options → Web UI → API key"}">
+      <label for="if-user" data-if="user">User name</label><input type="text" id="if-user" data-if="user" autocomplete="off" spellcheck="false" value="${esc(x.user || "")}">
+      <label for="if-pass" data-if="user">Password</label><input type="password" id="if-pass" data-if="user" autocomplete="new-password" placeholder="${x.login === "user" ? "saved – leave empty to keep it" : ""}">
+      <div class="s-hint" data-if="none">Only when qBittorrent lets this address in without a login (“Bypass authentication” for this computer or network).</div>
+    </div>
+    <details class="if-more"${x.basic || x.insecure ? " open" : ""}><summary>Seedbox options</summary>
+      <div class="if-grid">
+        <label for="if-buser">Login in front of the Web UI</label><input type="text" id="if-buser" autocomplete="off" spellcheck="false" placeholder="user name (only if the browser asks first)" value="${esc(x.basic_user || "")}">
+        <label for="if-bpass">Its password</label><input type="password" id="if-bpass" autocomplete="new-password" placeholder="${x.basic ? "saved – leave empty to keep it" : ""}">
+        <span></span><label class="chk" style="margin:0"><input type="checkbox" id="if-insecure"${x.insecure ? " checked" : ""}><span>Trust its certificate<span class="sub">For a self-signed certificate on your own seedbox. Leave off otherwise.</span></span></label>
+      </div>
+    </details>
+    <div class="if-out" id="if-out" role="status"></div><div class="if-warn" id="if-warn" hidden>⚠ This address uses plain <code>http</code> over the internet: the password can be read on its way. Use <code>https</code> if your seedbox offers it.</div>
+    <div class="row"><button class="btn" id="if-close">Close</button><button class="btn" id="if-test">Test connection</button>
+      <button class="btn primary" id="if-save">${edit ? "Save" : "Add"}</button></div>`;
+  const kind = () => (d.querySelector('[name="if-login"]:checked') || {}).value || "none";
+  const show = () => d.querySelectorAll("[data-if]").forEach(el => el.hidden = el.dataset.if !== kind());
+  d.querySelectorAll('[name="if-login"]').forEach(r => r.onchange = show); show();
+  const body = () => ({ id: x.id, name: $("#if-name") ? $("#if-name").value : undefined, url: $("#if-url").value, login: kind(),
+    key: $("#if-key").value, user: $("#if-user").value, pass: $("#if-pass").value,
+    basic_user: $("#if-buser").value, basic_pass: $("#if-bpass").value, insecure: $("#if-insecure").checked });
+  const out = (t, cls) => { const o = $("#if-out"); o.textContent = t; o.className = "if-out " + (cls || ""); };
+  $("#if-close").onclick = () => d.close();
+  $("#if-test").onclick = async () => {
+    out("Testing…");
+    try { const r = await post("/api/instances/test", body()); out((PROBE_TEXT[r.result] || PROBE_TEXT.down)(r.version), r.result === "ok" ? "ok" : "bad"); $("#if-warn").hidden = !r.plain_http; }
+    catch (e) { out(e.message, "bad"); }
+  };
+  $("#if-save").onclick = async () => {
+    const b = $("#if-save"); b.disabled = true; out(edit ? "Saving…" : "Connecting…");
+    try {
+      const r = await post(edit ? "/api/instances/update" : "/api/instances/add", body());
+      d.close(); toast(edit ? `${r.name}: saved` : `${r.name} added: recording from now on`);
+      if (!edit) { st.i = ""; setHash(); return location.reload(); }   // with several, the page shows All
+      loadInstances();
+    } catch (e) { out(e.message, "bad"); b.disabled = false; }
+  };
+  d.classList.add("wide"); d.addEventListener("close", () => d.classList.remove("wide"), { once: true });
+  if (!d.open) d.showModal();
+  ($("#if-name") || $("#if-url")).focus();
+}
+// manage: rename, colour, change the login, remove (stops recording), reconnect, delete statistics
+const SWATCHES = ["#257de0", "#e8702a", "#12a37f", "#7a5ae0", "#d6457f", "#b58b00", "#1597b5", "#8c6a46", "#5f6f80", "#c43d3d"];
+function manageInstances() {
+  const d = $("#dlg");
+  const row = x => `<div class="im-row" data-id="${x.id}">
+      <span class="idot" style="background:${esc(x.color)};width:12px;height:12px"></span>
+      <div><div class="im-name">${esc(x.name)}${x.id === 1 ? ' <span class="sub">(this computer’s settings)</span>' : ""}</div>
+        <div class="sub">${x.active ? (x.recording ? (x.ok ? "✓ Recording" : "⚠ " + esc(x.error || "qBittorrent doesn't answer")) : "Starting…") + (x.url ? " · " + esc(x.url) : "")
+          : `Removed ${x.removed ? "on " + esc(dateStr(x.removed)) : ""}: no longer recording; its statistics still count in All`}</div></div>
+      <div class="im-acts">
+        <button class="btn small" data-im="rename">Rename</button>
+        ${x.id > 1 && x.active ? '<button class="btn small" data-im="login">Address &amp; login…</button><button class="btn small" data-im="remove">Remove</button>' : ""}
+        ${!x.active ? '<button class="btn small" data-im="reconnect">Record again</button><button class="btn small danger" data-im="delete">Delete statistics…</button>' : ""}
+      </div>
+      <div class="im-sw" role="group" aria-label="Colour">${SWATCHES.map(c => `<button style="background:${c}" data-im="color" data-c="${c}" aria-pressed="${c === x.color}" aria-label="Colour ${c}"></button>`).join("")}</div>
+      <div class="im-del" hidden>Type <b>${esc(x.name)}</b> to delete its statistics for good: they no longer count in All. <input type="text" class="im-confirm" autocomplete="off" spellcheck="false" style="width:140px"><button class="btn small danger" data-im="delete-now">Delete</button></div>
+    </div>`;
+  const draw = () => {
+    d.innerHTML = `<h2>qBittorrent instances</h2>
+      <p class="note">Up to ${INST.max}, including removed ones that still have statistics. The first one is set up under <b>qBittorrent</b> in the settings.</p>
+      ${INST.list.map(row).join("")}
+      <div class="row">${INST.list.length < INST.max ? '<button class="btn" id="im-add">＋ Add qBittorrent…</button>' : ""}<button class="btn primary" id="im-close">Done</button></div>`;
+    $("#im-close").onclick = () => { d.close(); location.reload(); };
+    if ($("#im-add")) $("#im-add").onclick = () => instForm();
+  };
+  d.onclick = async e => {
+    const b = e.target.closest("[data-im]"); if (!b) return;
+    const r = b.closest(".im-row"), x = instById(r.dataset.id), what = b.dataset.im;
+    try {
+      if (what === "rename") { const n = prompt("New name", x.name); if (!n || !n.trim()) return; await post("/api/instances/update", { id: x.id, name: n }); }
+      else if (what === "color") await post("/api/instances/update", { id: x.id, color: b.dataset.c });
+      else if (what === "login") return instForm(x);
+      else if (what === "remove") {
+        if (!confirm(`Stop recording ${x.name}?\n\nIts statistics stay and keep counting in All. You can record it again later.`)) return;
+        await post("/api/instances/remove", { id: x.id });
+      }
+      else if (what === "reconnect") await post("/api/instances/reconnect", { id: x.id });
+      else if (what === "delete") { r.querySelector(".im-del").hidden = false; r.querySelector(".im-confirm").focus(); return; }
+      else if (what === "delete-now") await post("/api/instances/delete", { id: x.id, confirm: r.querySelector(".im-confirm").value });
+      await loadInstances(); draw();
+    } catch (err) { toast(err.message, null, true); }
+  };
+  draw();
+  d.classList.add("wide"); d.addEventListener("close", () => { d.classList.remove("wide"); d.onclick = null; }, { once: true });
+  if (!d.open) d.showModal();
+}
+loadInstances();
 load();
 setInterval(() => { if (!document.hidden) load(); }, 60000);
 </script>

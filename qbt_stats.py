@@ -1566,6 +1566,15 @@ def stats(q):
         x = con.execute("SELECT SUM(uploaded) up, SUM(downloaded) down, SUM(total_wasted) wasted, COUNT(*) n "
                         "FROM torrents").fetchone()
         out["totals"] = {k: x[k] or 0 for k in ("up", "down", "wasted", "n")}
+    if getattr(VIEW, "sel", None) == "all":   # the "By instance" card: what each instance did in the period
+        if r.period == "all" and not fsql:
+            rows = con.execute("SELECT inst, SUM(uploaded) up, SUM(downloaded) down, COUNT(*) n FROM torrents GROUP BY inst")
+        else:
+            rows = con.execute(f"SELECT inst, SUM(up) up, SUM(down) down, COUNT(DISTINCT hash) n FROM torrent_hour "
+                               f"WHERE hour >= ? AND hour < ?{fsql} GROUP BY inst", [r.h0, r.end + 1] + fargs)
+        got = {x["inst"]: x for x in rows}
+        out["by_instance"] = [{"id": i, "up": (got[i]["up"] or 0) if i in got else 0, "down": (got[i]["down"] or 0) if i in got else 0,
+                               "n": got[i]["n"] if i in got else 0} for i in view_ids()]
     out["series"] = bucketed(con, r, "SUM(up) up, SUM(down) down", "torrent_hour", fsql, fargs)
     prev = None
     if r.period != "all":
@@ -1598,7 +1607,8 @@ def stats(q):
             "seed_all": t["seeding_time"], "ratio": t["ratio"], "wasted_all": t["total_wasted"] or 0,
             "last_activity": t["last_activity"] or 0, "added_on": t["added_on"], "seeds": -1 if unknown else t["num_complete"],
             "leeches": -1 if unknown else t["num_incomplete"], "state": t["state"], "tracker": t["tracker"] or "",
-            "private": bool(t["private"]), "tracker_key": bool(t["tracker_key"])})
+            "private": bool(t["private"]), "tracker_key": bool(t["tracker_key"]),
+            **({"inst": t["inst"]} if "inst" in t.keys() else {})})
 
     # -- peer properties --------------------------------------------------------------------------
     def dim(name, order, limit):
@@ -3636,7 +3646,50 @@ def hall_of_fame(q):
 HASH_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def do_action(body, qbt):
+def instance_of(h, among):
+    """Which of these instances has this torrent (the one that saw it last)."""
+    best = None
+    for iid in among:
+        try:
+            con = sqlite3.connect(f"file:{urllib.parse.quote(str(DATA_DIR / instance(iid)['db']))}?mode=ro", uri=True, timeout=30)
+            r = con.execute("SELECT last_seen FROM torrents WHERE hash = ?", (h,)).fetchone()
+            con.close()
+        except sqlite3.Error:
+            r = None
+        if r and (best is None or (r[0] or 0) > best[1]):
+            best = (iid, r[0] or 0)
+    return best[0] if best else None
+
+
+def do_action(body, qbt=None):
+    """Pause, resume, remove or limit torrents, or set the upload limit. Each torrent goes to the instance that has
+    it; the upload limit to the instance the page shows (in All, the page asks for one)."""
+    if qbt is not None:
+        return _do_action(body, qbt, None)
+    recording = [i for i in RUNNING]
+    sel = resolve_view(body.get("i")) if body.get("i") is not None else ("all" if len(recording) > 1 else 1)
+    act = body.get("action")
+    if act == "set_up_limit":
+        if sel == "all":
+            raise ValueError("Choose one qBittorrent instance at the top to change its upload limit.")
+        if not client(sel):
+            raise ValueError("This instance isn't recording, so it can't be changed.")
+        return _do_action(body, client(sel), sel)
+    among = recording if sel == "all" else [sel]
+    groups = {}
+    for h in body.get("hashes", []):
+        iid = instance_of(h, among) if isinstance(h, str) else None
+        if iid is not None and client(iid):
+            groups.setdefault(iid, []).append(h)
+    if not groups:
+        raise ValueError("no torrents selected" if not body.get("hashes") else "These torrents aren't in a recording instance.")
+    res = {"ok": True, "count": 0}
+    for iid, hs in groups.items():
+        res["count"] += _do_action({**body, "hashes": hs}, client(iid), iid)["count"]
+    return res
+
+
+def _do_action(body, qbt, iid):
     act = body.get("action")
     hashes = [h for h in body.get("hashes", []) if isinstance(h, str) and HASH_RE.fullmatch(h)]
     joined = "|".join(hashes)
@@ -3652,7 +3705,7 @@ def do_action(body, qbt):
     elif act == "delete":
         files = bool(body.get("delete_files"))
         qbt.post("torrents/delete", hashes=joined, deleteFiles="true" if files else "false")
-        con = db()
+        con = db(DATA_DIR / instance(iid or 1)["db"])
         with con:
             con.executemany("DELETE FROM torrents WHERE hash = ?", [(h,) for h in hashes])
         con.close()
@@ -3920,7 +3973,7 @@ class Handler(BaseHTTPRequestHandler):
                 notify(title, text)
                 res = {"title": title, "text": text}
             elif self.path == "/api/action":
-                res = do_action(body, SERVER_QBT)
+                res = do_action(body)
             elif self.path == "/api/settings/test":
                 res = test_settings(body, local)
             elif self.path == "/api/settings":
