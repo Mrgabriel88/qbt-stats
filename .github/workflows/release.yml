@@ -60,7 +60,7 @@ jobs:
           > **This is a beta**, a test version of the next release. Thanks for trying it! Please report anything odd in the [issues](https://github.com/Mrgabriel88/qbt-stats/issues).
 
           ### Install
-          - **In the app:** turn on *Also offer beta versions* in the settings, then *Update now*.
+          - **In the app:** turn on *Get beta versions* in the settings, then *Update now*.
           - **Double-click:** download the zip below, unzip it and open `Install qbt-stats.command` (macOS) or `Install qbt-stats.bat` (Windows).
           - **Docker:** `docker pull ghcr.io/mrgabriel88/qbt-stats:beta`
           - Homebrew only gets full releases.

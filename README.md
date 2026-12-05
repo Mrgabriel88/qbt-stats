@@ -139,7 +139,7 @@ On Claude Code versions before 2.1.275, use these two steps instead:
 
 Then ask: **"Install qbt-stats"**. Later you can say things like *"update qbt-stats"*, *"set up qbt-stats in Docker"* or *"my iPad can't open the qbt-stats dashboard"*.
 
-**Checking for updates:** the settings have a *Check for updates* button, and the header says *update available* when there's a new version, with the steps for how you installed it. For copies installed with the installer, *Update now* installs it from inside the app: qbt-stats downloads the release from GitHub, checks that the release is signed with the qbt-stats release key and matches its checksums, tries the new version in a test run, backs up the program and your statistics, and goes back to the old version by itself if the new one doesn't start. To try new features before everyone else, turn on *Also offer beta versions*.
+**Checking for updates:** the settings have a *Check for updates* button, and the header says *update available* when there's a new version, with the steps for how you installed it. For copies installed with the installer, *Update now* installs it from inside the app: qbt-stats downloads the release from GitHub, checks that the release is signed with the qbt-stats release key and matches its checksums, tries the new version in a test run, backs up the program and your statistics, and goes back to the old version by itself if the new one doesn't start. To try new features before everyone else, turn on *Get beta versions*.
 
 **Updating with Claude Code:** ask *"Update qbt-stats"* (or *"Is there a new version of qbt-stats?"*). Claude compares the version you run with the newest release on GitHub and updates it the way it was installed: the installer, Homebrew or Docker. Your statistics and settings are kept. If the plugin itself is older than the newest release, Claude asks before downloading the release from this repository. To bring the plugin's own instructions up to date too, run `claude plugin marketplace update qbt-stats` and `claude plugin update qbt-stats@qbt-stats` in a terminal, then restart Claude Code.
 
@@ -272,7 +272,7 @@ Good to know:
 - Peer IP addresses never leave your computer.
   - ISP, VPN and country lookups use offline databases, downloaded once a week into the data folder.
   - These are [iptoasn.com](https://iptoasn.com/) (ISP), and [X4BNet/lists_vpn](https://github.com/X4BNet/lists_vpn) (VPN and data center ranges).
-- Once a day, qbt-stats asks GitHub's API for the newest qbt-stats release, to show *update available*. Only that request is made, with nothing about you or your torrents in it. Turn it off in the settings or with `QBT_STATS_UPDATE_CHECK=0`; the *Check for updates* button in the settings still works. *Update now* downloads the release from github.com, only when you click it. With *Also offer beta versions* on, the daily request asks for the list of recent releases instead, to find betas too.
+- Once a day, qbt-stats asks GitHub's API for the newest qbt-stats release, to show *update available*. Only that request is made, with nothing about you or your torrents in it. Turn it off in the settings or with `QBT_STATS_UPDATE_CHECK=0`; the *Check for updates* button in the settings still works. *Update now* downloads the release from github.com, only when you click it. With *Get beta versions* on, the daily request asks for the list of recent releases instead, to find betas too.
 - Nothing else is downloaded, and there is no telemetry.
 - All statistics are kept in one SQLite file, `stats.db`, in the data folder.
 
