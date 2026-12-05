@@ -42,6 +42,10 @@ It is one Python file plus one HTML page. It needs no dependencies beyond Python
    | **From source** | `git clone https://github.com/Mrgabriel88/qbt-stats.git && cd qbt-stats && python3 install.py` | developers |
 
 3. Open **http://localhost:8899**.
+4. **Give it some time.** qbt-stats can only count what happens after it starts, so on the first day most of the
+   page is still empty. Live speeds show right away; the charts, map and peers fill in within minutes, as your
+   torrents upload; records and the Hall of Fame take a few days. The page updates by itself, and reinstalling
+   doesn't speed it up (your data is kept).
 
 Details for each option follow [below](#install).
 
@@ -80,6 +84,9 @@ Details for each option follow [below](#install).
   - Windows: from python.org or the Microsoft Store.
 
 ## Install
+
+Whichever way you install, the dashboard starts mostly empty and fills in while qbt-stats runs: see step 4 of the
+[Quick start](#quick-start).
 
 ### Double-click installer
 
