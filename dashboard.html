@@ -1113,9 +1113,14 @@ function delta(sel, cur, prev, fmt) {
   if (data.period === "all") { el.textContent = ""; return; }
   if (!data.prev || prev == null) { el.textContent = "no data for " + prevLabel(); return; }
   let s;
-  if (!prev && !cur) s = "<b>no change</b>";
-  else if (!prev) s = "<b>▲ up from 0</b>";
-  else { const p = (cur - prev) / prev * 100, a = Math.abs(p); s = `<b>${p >= 0 ? "▲ +" : "▼ −"}${a < 10 ? a.toFixed(1) : num(a)}%</b>`; }
+  // the direction only (more isn't always better): ▲ ▼, or in emoji mode ↗️ ↘️ and ➡️ for no change
+  const UP = EMOJI ? "↗️ " : "▲ ", DOWN = EMOJI ? "↘️ " : "▼ ";
+  if (!prev && !cur) s = `<b>${EMOJI ? "➡️ " : ""}no change</b>`;
+  else if (!prev) s = `<b>${UP}up from 0</b>`;
+  else {
+    const p = (cur - prev) / prev * 100, a = Math.abs(p), txt = a < 10 ? a.toFixed(1) : num(a);
+    s = EMOJI && a < 0.05 ? "<b>➡️ no change</b>" : `<b>${p >= 0 ? UP + "+" : DOWN + "−"}${txt}%</b>`;
+  }
   el.innerHTML = `${s} vs ${prevLabel()} <span title="${esc(fmt(prev))} then">(${esc(fmt(prev))})</span>`;
 }
 // the period to go back to after zooming in (kept for this tab only)
