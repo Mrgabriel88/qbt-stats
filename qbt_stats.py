@@ -1860,7 +1860,7 @@ def betas_wanted():
 
 def _release_info(j):
     return {"version": j["tag_name"].lstrip("v"), "url": j.get("html_url"), "beta": bool(j.get("prerelease")),
-            "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:4000],
+            "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:20000],
             "assets": {a["name"]: a["browser_download_url"] for a in j.get("assets") or []
                        if isinstance(a, dict) and a.get("name") and a.get("browser_download_url")}}
 

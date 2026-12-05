@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+Goes out with the first beta of 0.6.0. The changes below are finished and stable, not part of what the beta tests.
+
+### Changed
+
+- **Easier to read release notes** in *Settings → Updates*: what's new comes as **New**, **Changed** and **Fixed** lists, one line per change, and a click opens its details. Long lists show the first 5 with *Show more*. The release date and install steps are left out (the settings show both already), and formatting such as bold text, keys and links displays properly.
+
+### Fixed
+
+- **Long release notes were cut off** after 4,000 characters in the settings; they're now shown in full.
+
 ## 0.5.1
 
 Released December 5, 2026.
