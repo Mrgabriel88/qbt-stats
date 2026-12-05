@@ -85,6 +85,8 @@ The release workflow then builds the zip, the Docker image and the Homebrew form
 
 4. Sign it, once the workflow is done: `python3 scripts/sign_release.py`. It downloads the release, checks that every file in the zip and tar.gz is exactly the file in your tag, signs `SHA256SUMS` with the release key (`ssh-keygen` asks for its passphrase) and uploads `SHA256SUMS.sig`. Only then can installed copies update from the app: they refuse a release that isn't signed with the key in `RELEASE_KEY`.
 
+**A beta** works the same way, with a version like `0.6.0-beta.1` (in `__version__`, the tag `v0.6.0-beta.1` and a `## 0.6.0-beta.1` section in the changelog). The workflow makes it a GitHub pre-release, never "latest": only copies with *Also offer beta versions* on are offered it, Docker gets the `beta` tag instead of `latest`, and Homebrew is skipped. Sign it like any release. When the full version is out, testers move on to it by themselves.
+
 The release key (`~/.ssh/qbt-stats-release`) stays on the maintainer's computer, never on GitHub, so a stolen GitHub login or a changed workflow can't publish an update that installs. Keep a backup of it somewhere safe: without it, the next release needs a new key, and copies with the old key have to be updated by hand once.
 
 ## Never commit

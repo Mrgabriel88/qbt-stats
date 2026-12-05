@@ -181,6 +181,7 @@ body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !
 .ver:empty { display: none; }
 .ver.new { color: #fff; background: var(--up); border-color: var(--up); cursor: pointer; }
 .upd-out { font-size: 13px; line-height: 1.5; }
+.upd-beta { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; border: 1px solid currentColor; color: var(--text-secondary); vertical-align: 1px; }
 .upd-now { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 6px; }
 .upd-now .sub { flex: 1; min-width: 220px; }
 .upd-progress { margin: 4px 0 8px; font-weight: 500; }
@@ -757,6 +758,7 @@ body.readonly .act-only { display: none !important; }
     <label class="chk s-sub"><input type="checkbox" id="s-remote"><span>…and change these settings<span class="sub">Including blocking. Anyone on your Wi-Fi could then change them. Only this computer can turn this on or off.</span></span></label>
     <label class="chk"><input type="checkbox" id="s-notify"><span>Notifications<span class="sub">The Monday summary, and a warning when the download disk is almost full.</span></span></label>
     <label class="chk"><input type="checkbox" id="s-upd"><span>Look for a new version once a day<span class="sub">Asks GitHub for the newest release; nothing else is sent. A badge next to the version says when there is one.</span></span></label>
+    <label class="chk"><input type="checkbox" id="s-beta"><span>Also offer beta versions<span class="sub">Test versions of the next release, for trying new features early. They may still have bugs; they're signed like every release, and <i>Update now</i> backs up your statistics first. Turn this off to stay on the beta until the full release is out, then get only full releases again. Not on Homebrew.</span></span></label>
     <div class="f"><label for="s-cap">Monthly data cap</label><div>
       <input type="number" id="s-cap" min="0" step="any" placeholder="none" style="max-width:90px"> <select id="s-cap-unit"><option value="1">GB</option><option value="1000">TB</option></select>
       <select id="s-cap-count"><option value="both">upload + download</option><option value="up">upload only</option><option value="down">download only</option></select>
@@ -3111,7 +3113,7 @@ function remoteLan() { $("#s-remote").closest("label").hidden = !$("#s-lan").che
 $("#s-lan").addEventListener("change", remoteLan);
 function settingsBody(withLogin) {
   const b = { qbt_url: $("#s-url").value, port: +$("#s-port").value, lan: $("#s-lan").checked, notify: $("#s-notify").checked, alerts: $("#s-alerts").checked,
-    remote_settings: $("#s-lan").checked && $("#s-remote").checked, update_check: $("#s-upd").checked,
+    remote_settings: $("#s-lan").checked && $("#s-remote").checked, update_check: $("#s-upd").checked, beta: $("#s-beta").checked,
     cap_gb: (+$("#s-cap").value || 0) * +$("#s-cap-unit").value, cap_count: $("#s-cap-count").value, cap_day: +$("#s-cap-day").value };
   const fixedLogin = ["QBT_API_KEY", "QBT_USER", "QBT_PASS"].some(k => (srvSettings.fixed || []).includes(k));
   if (withLogin || !fixedLogin) Object.assign(b, { login: loginKind(), key: $("#s-key").value, user: $("#s-user").value, pass: $("#s-pass").value });
@@ -3220,7 +3222,8 @@ const HOW_TO_UPDATE = {
   installer: v => `Download <a href="https://github.com/Mrgabriel88/qbt-stats/releases/tag/v${esc(v)}" target="_blank" rel="noopener">the zip</a>, unzip it and open the installer again, or run <code>python3 install.py</code> from it. With Claude Code, just ask <i>“Update qbt-stats”</i>. Your statistics and settings are kept.`,
   git: () => `Run <code>git pull</code> and then <code>python3 install.py</code> in your copy of the project, or ask Claude Code <i>“Update qbt-stats”</i>. Your statistics and settings are kept.`,
   homebrew: () => `Run <code>brew update && brew upgrade qbt-stats</code>. Homebrew restarts it for you.`,
-  docker: () => `Run <code>docker compose pull && docker compose up -d</code> in the folder with your <code>docker-compose.yml</code>. The statistics stay in their volume.`,
+  docker: (v, beta) => (beta ? `Betas use the image tag <code>beta</code> (<code>ghcr.io/mrgabriel88/qbt-stats:beta</code>): set it as the image in your <code>docker-compose.yml</code>, then run` : `Run`) +
+    ` <code>docker compose pull && docker compose up -d</code> in the folder with your <code>docker-compose.yml</code>. The statistics stay in their volume.`,
 };
 function showUpdate(u) {
   const day = t => new Date(t).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" });
@@ -3230,13 +3233,13 @@ function showUpdate(u) {
   const inApp = u.newer && u.can_install && canConfigure();
   $("#upd-out").innerHTML = lastNote + (u.error && !L ? `Couldn't check: ${esc(u.error)}.`
     : !L ? "" : !u.newer ? `✓ You have the newest version${u.checked ? ` <span class="sub">(checked ${esc(dtStr(u.checked))})</span>` : ""}.`
-    : `<b>qbt-stats ${esc(L.version)} is available</b>${L.published ? ` <span class="sub">since ${esc(day(L.published))}</span>` : ""}.` +
+    : `<b>qbt-stats ${esc(L.version)} is available</b>${L.beta ? ` <span class="upd-beta">beta</span>` : ""}${L.published ? ` <span class="sub">since ${esc(day(L.published))}</span>` : ""}.` +
       (L.notes ? `<div class="notes">${esc(L.notes.replace(/\r/g, ""))}</div>` : "") +
       (inApp ? `<div class="upd-now"><button class="btn primary" id="upd-install">⤓ Update now</button>
           <span class="sub">About a minute. qbt-stats tests the new version first, backs up your statistics, and goes back to ${esc(u.current)} by itself if the new one doesn't start.</span></div>
           <div id="upd-progress" class="upd-progress" role="status"></div>
-          <details class="sub"><summary>Or update by hand</summary>${(HOW_TO_UPDATE[u.kind] || HOW_TO_UPDATE.installer)(L.version)}</details>`
-        : `<div>${(HOW_TO_UPDATE[u.kind] || HOW_TO_UPDATE.installer)(L.version)}</div>`) +
+          <details class="sub"><summary>Or update by hand</summary>${(HOW_TO_UPDATE[u.kind] || HOW_TO_UPDATE.installer)(L.version, L.beta)}</details>`
+        : `<div>${(HOW_TO_UPDATE[u.kind] || HOW_TO_UPDATE.installer)(L.version, L.beta)}</div>`) +
       `<div><a href="${esc(L.url || "https://github.com/Mrgabriel88/qbt-stats/releases")}" target="_blank" rel="noopener">See the release</a></div>`);
   if (inApp) $("#upd-install").onclick = () => installUpdate(L.version);
 }
@@ -3298,9 +3301,9 @@ async function openSettings() {
     const big = S.cap_gb >= 1000 && S.cap_gb % 1000 === 0;
     $("#s-cap").value = S.cap_gb ? (big ? S.cap_gb / 1000 : S.cap_gb) : ""; $("#s-cap-unit").value = big ? "1000" : "1";
     $("#s-cap-count").value = S.cap_count; $("#s-cap-day").value = String(S.cap_day);
-    $("#s-lan").checked = S.lan; $("#s-notify").checked = S.notify; $("#s-alerts").checked = S.alerts; $("#s-remote").checked = S.remote_settings; $("#s-upd").checked = S.update_check;
+    $("#s-lan").checked = S.lan; $("#s-notify").checked = S.notify; $("#s-alerts").checked = S.alerts; $("#s-remote").checked = S.remote_settings; $("#s-upd").checked = S.update_check; $("#s-beta").checked = !!S.beta;
     document.querySelector(`[name="s-login"][value="${S.login}"]`).checked = true;
-    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS", "s-upd": "QBT_STATS_UPDATE_CHECK", "s-cap": "QBT_STATS_CAP_GB", "s-cap-unit": "QBT_STATS_CAP_GB", "s-cap-count": "QBT_STATS_CAP_COUNT", "s-cap-day": "QBT_STATS_CAP_DAY" };
+    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS", "s-upd": "QBT_STATS_UPDATE_CHECK", "s-beta": "QBT_STATS_BETA", "s-cap": "QBT_STATS_CAP_GB", "s-cap-unit": "QBT_STATS_CAP_GB", "s-cap-count": "QBT_STATS_CAP_COUNT", "s-cap-day": "QBT_STATS_CAP_DAY" };
     Object.entries(lock).forEach(([id, k]) => { $("#" + id).disabled = fixed.has(k); $("#" + id).title = fixed.has(k) ? "Set by the environment variable " + k : ""; });
     if (!canAct()) ["s-lan", "s-remote"].forEach(id => { $("#" + id).disabled = true; $("#" + id).title = "Only on the computer qbt-stats runs on"; });
     remoteLan();

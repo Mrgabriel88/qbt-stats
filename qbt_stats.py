@@ -15,6 +15,7 @@ qBittorrent's Web UI must be enabled. Settings via environment variables:
   QBT_STATS_REMOTE_SETTINGS=1  devices on the home network may also change the settings and blocking
                        (default: only this computer)
   QBT_STATS_UPDATE_CHECK=0     don't look for a new qbt-stats version once a day (the settings' button still can)
+  QBT_STATS_BETA=1             also offer beta versions (test versions of the next release)
   QBT_STATS_CAP_GB=2000        a monthly data cap in GB (1 GB = 10^9 bytes, as providers count): a card and alerts
   QBT_STATS_CAP_COUNT=both     what the cap counts: up, down or both     QBT_STATS_CAP_DAY=1  the day its month starts
 All of these can also be kept in settings.json in the data folder; environment variables win.
@@ -29,7 +30,7 @@ ISP data: iptoasn.com (ip2asn-combined), VPN/datacenter ranges: github.com/X4BNe
 Both are downloaded into the data folder and refreshed weekly; peer IPs never leave this computer.
 Map: Natural Earth 1:50m countries (public domain), pre-converted into world.json.
 """
-__version__ = "0.5.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+__version__ = "0.5.1"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
 STATE = {"qbt_error": None}   # the collector's last problem talking to qBittorrent, shown on the page
 
 import ast
@@ -104,6 +105,7 @@ NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
 ALERTS = os.environ.get("QBT_STATS_ALERTS", "1") != "0"     # notify when qBittorrent is unreachable or firewalled
 LAN = os.environ.get("QBT_STATS_LAN", "1") != "0"
 UPDATE_CHECK = os.environ.get("QBT_STATS_UPDATE_CHECK", "1") != "0"   # once a day: is there a newer release?
+BETA = os.environ.get("QBT_STATS_BETA", "0") == "1"   # also offer pre-releases (0.6.0-beta.1 …)
 
 
 def _env_num(k, default, cast=float):
@@ -1711,7 +1713,7 @@ def current_settings():
     g = os.environ.get
     return {"qbt_url": QBT_URL, "login": "key" if g("QBT_API_KEY") else "user" if g("QBT_USER") else "none",
             "user": g("QBT_USER", ""), "port": PORT, "lan": LAN, "notify": NOTIFY, "alerts": ALERTS,
-            "remote_settings": REMOTE_SETTINGS, "update_check": UPDATE_CHECK,
+            "remote_settings": REMOTE_SETTINGS, "update_check": UPDATE_CHECK, "beta": BETA,
             "cap_gb": CAP_GB, "cap_count": CAP_COUNT, "cap_day": CAP_DAY,
             "fixed": sorted(ENV_FIXED), "data_dir": str(DATA_DIR), "in_docker": Path("/.dockerenv").exists(),
             "version": __version__}
@@ -1793,7 +1795,8 @@ def save_settings(body, local=True):
                 raise ValueError(f"Port {port} is used by another program.")
     new["QBT_STATS_PORT"] = port
     for k, f in (("QBT_STATS_LAN", "lan"), ("QBT_STATS_NOTIFY", "notify"), ("QBT_STATS_ALERTS", "alerts"),
-                 ("QBT_STATS_REMOTE_SETTINGS", "remote_settings"), ("QBT_STATS_UPDATE_CHECK", "update_check")):
+                 ("QBT_STATS_REMOTE_SETTINGS", "remote_settings"), ("QBT_STATS_UPDATE_CHECK", "update_check"),
+                 ("QBT_STATS_BETA", "beta")):
         new[k] = "1" if body.get(f) else "0"
     if body.get("cap_gb") is not None:
         try:
@@ -1830,12 +1833,51 @@ def save_settings(body, local=True):
 # ---------------------------------------------------------------- new versions
 # One request to GitHub's API for the newest release: when the settings' button asks, and once a day unless
 # QBT_STATS_UPDATE_CHECK=0. Nothing else is sent; the answer is kept in memory.
+# Betas (0.6.0-beta.1 …) are GitHub pre-releases. GitHub's "latest" release is never a pre-release, so only copies
+# with QBT_STATS_BETA=1 ask for the list of releases and see them; versions before 0.5.1 only ever ask for "latest".
 RELEASES_API = "https://api.github.com/repos/Mrgabriel88/qbt-stats/releases/latest"
-RELEASE = {"at": 0, "info": None, "error": None}
+RELEASES_LIST_API = "https://api.github.com/repos/Mrgabriel88/qbt-stats/releases?per_page=20"
+RELEASE = {"at": 0, "info": None, "error": None, "beta": None}
 
 
 def version_tuple(v):
-    return tuple(int(x) for x in re.findall(r"\d+", v or "")[:3])
+    """Comparable versions: 0.5.1 < 0.6.0-beta.1 < 0.6.0-beta.2 < 0.6.0."""
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)(?:-beta\.(\d+))?", v or "")
+    if not m:
+        return (0, 0, 0, 0, 0)
+    a, b, c, beta = m.groups()
+    return (int(a), int(b), int(c), 0, int(beta)) if beta else (int(a), int(b), int(c), 1, 0)
+
+
+def is_beta(v):
+    return "-beta." in (v or "")
+
+
+def betas_wanted():
+    """Homebrew has no betas, so a Homebrew copy only ever gets full releases."""
+    return BETA and install_kind() != "homebrew"
+
+
+def _release_info(j):
+    return {"version": j["tag_name"].lstrip("v"), "url": j.get("html_url"), "beta": bool(j.get("prerelease")),
+            "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:4000],
+            "assets": {a["name"]: a["browser_download_url"] for a in j.get("assets") or []
+                       if isinstance(a, dict) and a.get("name") and a.get("browser_download_url")}}
+
+
+def pick_release(j, beta):
+    """The release to offer from GitHub's answer: `j` is one release ("latest") or, with betas, a list of them."""
+    if not beta:
+        if not isinstance(j, dict) or j.get("prerelease") or j.get("draft") \
+                or not VERSION_RE.match(str(j.get("tag_name", "")).lstrip("v")) or is_beta(j.get("tag_name")):
+            raise ValueError("The newest release has an unexpected version name, so it was ignored.")
+        return _release_info(j)
+    ok = [r for r in (j if isinstance(j, list) else []) if isinstance(r, dict) and not r.get("draft")
+          and VERSION_RE.match(str(r.get("tag_name", "")).lstrip("v"))
+          and bool(r.get("prerelease")) == is_beta(r.get("tag_name"))]   # a beta must be a pre-release, and back
+    if not ok:
+        raise ValueError("GitHub listed no release with a version name qbt-stats expects.")
+    return _release_info(max(ok, key=lambda r: version_tuple(r["tag_name"])))
 
 
 def install_kind():
@@ -1851,24 +1893,21 @@ def install_kind():
 
 def check_release(max_age):
     """The newest release, fetched again when the last answer is older than `max_age` seconds."""
-    if time.time() - RELEASE["at"] > max_age:
-        RELEASE["at"] = time.time()
+    beta = betas_wanted()
+    if time.time() - RELEASE["at"] > max_age or RELEASE["beta"] != beta:
+        RELEASE["at"], RELEASE["beta"] = time.time(), beta
         try:
-            req = urllib.request.Request(RELEASES_API, headers={"User-Agent": f"qbt-stats/{__version__}",
-                                                                "Accept": "application/vnd.github+json"})
+            req = urllib.request.Request(RELEASES_LIST_API if beta else RELEASES_API,
+                                         headers={"User-Agent": f"qbt-stats/{__version__}",
+                                                  "Accept": "application/vnd.github+json"})
             with urllib.request.urlopen(req, timeout=10) as r:
                 j = json.loads(r.read())
-            if not VERSION_RE.match(str(j.get("tag_name", "")).lstrip("v")):
-                raise ValueError("The newest release has an unexpected version name, so it was ignored.")
-            RELEASE["info"] = {"version": j["tag_name"].lstrip("v"), "url": j.get("html_url"),
-                               "published": j.get("published_at"), "notes": (j.get("body") or "").strip()[:4000],
-                               "assets": {a["name"]: a["browser_download_url"] for a in j.get("assets") or []
-                                          if isinstance(a, dict) and a.get("name") and a.get("browser_download_url")}}
+            RELEASE["info"] = pick_release(j, beta)
             RELEASE["error"] = None
         except Exception as e:
             RELEASE["error"] = "GitHub couldn't be reached" if isinstance(e, (OSError, urllib.error.URLError)) else str(e)
     info = RELEASE["info"]
-    return {"current": __version__, "kind": install_kind(), "checked": int(RELEASE["at"]) or None,
+    return {"current": __version__, "kind": install_kind(), "checked": int(RELEASE["at"]) or None, "beta": beta,
             "error": RELEASE["error"], "latest": info,
             "newer": bool(info and version_tuple(info["version"]) > version_tuple(__version__)),
             "can_install": can_self_update() and bool(RELEASE_KEY and info and
@@ -1890,7 +1929,7 @@ def check_release(max_age):
 RELEASE_DL = "https://github.com/Mrgabriel88/qbt-stats/releases/download/"
 # GitHub sends release downloads on to its file servers; a redirect anywhere else is refused
 RELEASE_HOSTS = {"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"}
-VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}$")
+VERSION_RE = re.compile(r"^\d{1,4}\.\d{1,4}\.\d{1,4}(-beta\.\d{1,3})?$")
 # The key releases are signed with (scripts/sign_release.py). It never leaves the maintainer's computer, so someone
 # who gets into the GitHub account or the release workflow still can't publish an update that installs.
 RELEASE_KEY = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIBgDMtZ072hOthNnISclQwAy5uczY+HUtVK50IKvfBzy qbt-stats release signing"
