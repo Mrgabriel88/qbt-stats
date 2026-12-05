@@ -187,10 +187,183 @@ TORRENT_COLS = {"category": "TEXT", "tags": "TEXT", "last_activity": "INTEGER", 
 
 
 def db(path=None):
+    """A database connection. Without a path, inside a page request: the instance (or All) the page shows;
+    otherwise stats.db, instance 1's file."""
+    if path is None and getattr(VIEW, "sel", None) is not None:
+        return view_db(VIEW.sel)
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path or DB_PATH, timeout=30)
     con.row_factory = sqlite3.Row
     return con
+
+
+# ---------------------------------------------------------------- the combined view ("All")
+# The page shows one instance (its file, as it is) or All: then an in-memory connection attaches every instance's
+# file read-only and puts views with the real table names in front of them, so every query runs unchanged.
+# Counters are simply put together; tables with one row per time slot are combined per slot: speeds and peers
+# add up (each instance's average for that slot), and so do the peaks (an estimate: they needn't have been at
+# the same moment). Removed instances keep counting.
+VIEW = threading.local()   # .sel: "all" or an instance id, for the request this thread is answering
+
+_SUM_SLOTS = {
+    "speed_hour": ("hour", "samples", ["up_sum", "dl_sum"], ["up_max", "dl_max", "tot_max", "up_limit"],
+                   ["limited", "at_limit", "up_max_at", "dl_max_at", "tot_max_at"]),
+    "speed_min": ("minute", "secs", ["up_sum", "dl_sum"], ["up_max", "dl_max"], []),
+    "peers_hour": ("hour", "samples", ["peers_sum"], ["peers_max"], ["peers_max_at"]),
+}
+
+
+def view_files():
+    """(id, file) of every instance with statistics, recording or removed; instance 1 always."""
+    return [(i["id"], DATA_DIR / i["db"]) for i in instances() if i["id"] == 1 or (DATA_DIR / i["db"]).exists()]
+
+
+def resolve_view(sel):
+    """The page's choice ("all", "1", "2" …, or nothing) -> "all" or an instance id. Nothing means All when there
+    are several, so other programs reading the API (/metrics, exports) get everything."""
+    ids = [iid for iid, _ in view_files()]
+    if sel in (None, "", "all"):
+        return "all" if len(ids) > 1 else 1
+    try:
+        iid = int(sel)
+    except ValueError:
+        raise ValueError("unknown instance") from None
+    if iid not in ids:
+        raise ValueError("There's no such qBittorrent instance.")
+    return iid
+
+
+def view_db(sel):
+    if sel != "all":
+        con = sqlite3.connect(DATA_DIR / instance(sel)["db"], timeout=30)
+        con.row_factory = sqlite3.Row
+        return con
+    con = sqlite3.connect("file::memory:", uri=True, timeout=30)
+    con.row_factory = sqlite3.Row
+    files = view_files()[:MAX_INSTANCES]
+    cols = {}   # table -> {instance id: its columns}
+    for iid, path in files:
+        con.execute(f"ATTACH DATABASE ? AS i{iid}", (f"file:{urllib.parse.quote(str(path))}?mode=ro",))
+        for (t,) in con.execute(f"SELECT name FROM i{iid}.sqlite_master WHERE type = 'table'"):
+            cols.setdefault(t, {})[iid] = [r[1] for r in con.execute(f"PRAGMA i{iid}.table_info({t})")]
+    for t, per in cols.items():
+        want = cols[t].get(1) or next(iter(per.values()))
+        union = " UNION ALL ".join(
+            f"SELECT {iid} AS inst, " + ", ".join(c if c in have else f"NULL AS {c}" for c in want) + f" FROM i{iid}.{t}"
+            for iid, have in per.items())
+        u = f"({union})"
+        c = ", ".join(want)
+        if t in _SUM_SLOTS:
+            key, secs, avg, add, mx = _SUM_SLOTS[t]
+            parts = {key: key, secs: f"MAX({secs})"}
+            parts.update({a: f"SUM({a} * 1.0 / NULLIF({secs}, 0)) * MAX({secs})" for a in avg})
+            parts.update({a: f"SUM({a})" for a in add})
+            parts.update({a: f"MAX({a})" for a in mx})
+            sel_ = ", ".join(f"{parts.get(x, 'MAX(' + x + ')')} AS {x}" for x in want)
+            sql = f"SELECT {sel_} FROM {u} GROUP BY {key}"
+        elif t == "speed_raw":   # 1.5-second samples, not at the same moments: each instance's average per 3 s
+            sql = (f"SELECT b AS t, SUM(u) AS up, SUM(d) AS dl FROM (SELECT inst, t - t % 3 AS b, AVG(up) AS u, "
+                   f"AVG(dl) AS d FROM {u} GROUP BY inst, b) GROUP BY b")
+        elif t == "uptime_hour":   # instance-hours: each instance's time counts
+            sql = ("SELECT hour, " + ", ".join(f"SUM({x}) AS {x}" for x in want if x != "hour") + f" FROM {u} GROUP BY hour")
+        elif t == "disk_hour":
+            sql = f"SELECT hour, SUM(free) AS free, SUM(total) AS total, group_concat(path, ' + ') AS path FROM {u} GROUP BY hour"
+        elif t == "tracker_now":
+            sql = ("SELECT host, SUM(torrents) AS torrents, SUM(working) AS working, SUM(failing) AS failing, "
+                   f"MAX(msg) AS msg, SUM(seeds) AS seeds, SUM(leeches) AS leeches, MAX(ts) AS ts FROM {u} GROUP BY host")
+        elif t == "labels":
+            sql = f"SELECT dim, key, MAX(name) AS name, MAX(extra) AS extra FROM {u} GROUP BY dim, key"
+        elif t == "blocked_ip_day":
+            sql = f"SELECT DISTINCT {c} FROM {u}"
+        elif t == "torrents":   # one row per torrent: the instance that saw it last (a torrent in two: the newer)
+            sel_ = ", ".join("MAX(last_seen) AS last_seen" if x == "last_seen" else x for x in want)
+            sql = f"SELECT {sel_}, inst FROM {u} GROUP BY hash"
+        elif t == "meta":   # when recording began: the earliest; the newest success; anything else: instance 1's
+            sql = (f"SELECT key, CASE WHEN key LIKE '%since' THEN CAST(MIN(CAST(value AS INTEGER)) AS TEXT) "
+                   f"WHEN key = 'last_ok' THEN CAST(MAX(CAST(value AS INTEGER)) AS TEXT) "
+                   f"ELSE (SELECT value FROM {u} m2 WHERE m2.key = m.key ORDER BY inst LIMIT 1) END AS value "
+                   f"FROM {u} m GROUP BY key")
+        else:   # counters per time and key: the queries add them up
+            sql = f"SELECT {c}, inst FROM {u}"
+        con.execute(f"CREATE TEMP VIEW {t} AS {sql}")
+    return con
+
+
+def view_ids():
+    """The instances the current request shows."""
+    sel = getattr(VIEW, "sel", None)
+    if sel is None:
+        return [1]
+    return [iid for iid, _ in view_files()] if sel == "all" else [sel]
+
+
+def view_error():
+    """The collectors' problems for the instances shown: one text, the instance named when there are several."""
+    ids = [i for i in view_ids() if i in RUNNING]
+    errs = [(i, INST_STATE.get(i, {}).get("error")) for i in ids]
+    errs = [(i, e) for i, e in errs if e]
+    if not errs:
+        return None
+    if len(ids) == 1:
+        return errs[0][1]
+    return " · ".join(f"{instance(i)['name']}: {e}" for i, e in errs)
+
+
+def view_samplers():
+    return [RUNNING[i][1] for i in view_ids() if i in RUNNING]
+
+
+def client(iid):
+    """The qBittorrent client of a recording instance (None for a removed one)."""
+    r = RUNNING.get(iid)
+    return r[1].qbt if r else None
+
+
+def torrent_client(h):
+    """The client of the instance that has this torrent: in All, the one that saw it last."""
+    ids = view_ids()
+    if len(ids) > 1:
+        for iid in ids:
+            p = DATA_DIR / instance(iid)["db"]
+            try:
+                con = sqlite3.connect(f"file:{urllib.parse.quote(str(p))}?mode=ro", uri=True, timeout=30)
+                found = con.execute("SELECT 1 FROM torrents WHERE hash = ?", (h,)).fetchone()
+                con.close()
+            except sqlite3.Error:
+                found = None
+            if found:
+                return client(iid)
+        return None
+    return client(ids[0])
+
+
+def combine_raw(lists):
+    """Speed samples of several instances -> one series: each instance's average per 3 seconds, added up."""
+    if len(lists) == 1:
+        return lists[0]
+    slots = {}
+    for k, raw in enumerate(lists):
+        for t, u, d in raw:
+            a = slots.setdefault(t - t % 3, {}).setdefault(k, [0, 0, 0])
+            a[0] += 1; a[1] += u; a[2] += d
+    return [(b, sum(a[1] / a[0] for a in per.values()), sum(a[2] / a[0] for a in per.values()))
+            for b, per in sorted(slots.items())]
+
+
+def combine_minutes(dicts):
+    """Pending per-minute speed of several instances, combined like the speed_min view."""
+    if len(dicts) == 1:
+        return dicts[0]
+    out = {}
+    for d in dicts:
+        for m, (secs, us, ds, um, dm) in d.items():
+            a = out.setdefault(m, [0, 0.0, 0.0, 0, 0])
+            a[0] = max(a[0], secs)
+            a[1] += us / secs if secs else 0
+            a[2] += ds / secs if secs else 0
+            a[3] += um
+            a[4] += dm
+    return {m: [a[0], a[1] * a[0], a[2] * a[0], a[3], a[4]] for m, a in out.items()}
 
 
 def log(*a):
@@ -1209,11 +1382,12 @@ class Collector:
                     log("weekly summary failed:", e)
                 if UPDATE_CHECK:
                     check_release(86400)
-                try:
-                    con = self.db()
-                    cap_watch(con)
+                try:   # the data cap and ratio goals count every instance
+                    con, store = view_db(resolve_view(None)), self.db()
+                    cap_watch(con, store)
                     goals_watch(con)
                     con.close()
+                    store.close()
                 except Exception as e:
                     log("data cap check failed:", e)
             self.stop.wait(INTERVAL)
@@ -1378,7 +1552,7 @@ def stats(q):
     now = r.now
     fsql, fargs = torrent_filter(q)
     out = {"period": r.period, "start": r.start, "end": r.end, "hourly": r.hourly, "since": since, "cap": cap_status(con),
-           "last_ok": int(meta.get("last_ok", 0)), "qbt_error": INST_STATE.get(1, {}).get("error"), "now": now, "qbt_started": qbt_started(),
+           "last_ok": int(meta.get("last_ok", 0)), "qbt_error": view_error(), "now": now, "qbt_started": qbt_started(),
            "detail_since": int(meta.get("detail_since", now)), "filtered": bool(fsql)}
     H = [r.h0, r.end]
 
@@ -1768,7 +1942,30 @@ def isp_detail(q):
     return out
 
 
-def live(qbt):
+def live(qbt=None):
+    """What's happening right now: from qBittorrent itself. In All, every recording instance's, added up."""
+    if qbt is None:
+        ids = [i for i in view_ids() if client(i)]
+        if not ids:
+            raise ConnectionError("this instance isn't recording")
+        if len(ids) == 1:
+            return {**live(client(ids[0])), "inst": ids[0]}
+        parts, errors = [], {}
+        for iid in ids:
+            try:
+                parts.append((iid, live(client(iid))))
+            except Exception as e:
+                errors[iid] = str(e)
+        if not parts:
+            raise ConnectionError("; ".join(errors.values()))
+        out = {"now": time.time(), "instances": {iid: {"status": p["status"], "up": p["up"], "down": p["down"]}
+                                                 for iid, p in parts}, "errors": errors}
+        for k in ("up", "down", "up_limit", "down_limit", "dht", "peers"):
+            out[k] = sum(p[k] or 0 for _, p in parts)
+        states = [p["status"] for _, p in parts]
+        out["status"] = next((x for x in ("disconnected", "firewalled") if x in states), "connected")
+        out["torrents"] = [{**t, "inst": iid} for iid, p in parts for t in p["torrents"]]
+        return out
     info = qbt.get("transfer/info")
     act = qbt.get("torrents/info", filter="active")
     return {"now": time.time(), "up": info.get("up_info_speed", 0), "down": info.get("dl_info_speed", 0),
@@ -2685,17 +2882,19 @@ def cap_status(con):
             "forecast": used / elapsed * (end - start) if elapsed >= 86400 else None}
 
 
-def cap_watch(con):
-    """Notify once a month at 80% and at 100% of the data cap."""
+def cap_watch(con, store=None):
+    """Notify once a month at 80% and at 100% of the data cap. `con` reads the traffic (All: every instance's,
+    since one connection counts against one cap); `store` (stats.db) remembers what was announced."""
     c = cap_status(con)
     if not c or not ALERTS:
         return
+    store = store or con
     level = 100 if c["used"] >= c["limit"] else 80 if c["used"] >= 0.8 * c["limit"] else 0
-    seen = meta_get(con, "cap_alert", "0:0").split(":")
+    seen = meta_get(store, "cap_alert", "0:0").split(":")
     done = int(seen[1]) if seen[0] == str(c["start"]) else 0
     if level > done:
-        meta_set(con, "cap_alert", f"{c['start']}:{level}")
-        con.commit()
+        meta_set(store, "cap_alert", f"{c['start']}:{level}")
+        store.commit()
         what = {"up": "upload", "down": "download", "both": "traffic"}[c["count"]]
         notify(f"Data cap: {level}% used" if level < 100 else "Data cap reached",
                f"{c['used'] / 1e9:,.0f} GB of {CAP_GB:,.0f} GB {what} this month." +
@@ -2712,14 +2911,16 @@ def metrics():
     disk = con.execute("SELECT free, total FROM disk_hour ORDER BY hour DESC LIMIT 1").fetchone()
     cap = cap_status(con)
     con.close()
-    last = SAMPLER.last if SAMPLER else None
-    fresh = bool(last and time.time() - last[0] < 30)
+    lasts = [(sm.last, sm.connected) for sm in view_samplers() if sm.last and time.time() - sm.last[0] < 30]
+    fresh = bool(lasts)
+    last = (0, sum(x[0][1] for x in lasts), sum(x[0][2] for x in lasts), sum(x[0][3] for x in lasts)) if lasts else None
+    peers_now = sum(x[1] for x in lasts)
     rows = [
         ("qbt_stats_up", "gauge", "1 if qBittorrent answered in the last 30 seconds", int(fresh)),
         ("qbt_stats_upload_speed_bytes", "gauge", "Upload speed now, bytes per second", last[1] if fresh else 0),
         ("qbt_stats_download_speed_bytes", "gauge", "Download speed now, bytes per second", last[2] if fresh else 0),
         ("qbt_stats_upload_limit_bytes", "gauge", "Global upload limit, bytes per second (0 = none)", last[3] if fresh else 0),
-        ("qbt_stats_peers_connected", "gauge", "Connected peers", SAMPLER.connected if SAMPLER and fresh else 0),
+        ("qbt_stats_peers_connected", "gauge", "Connected peers", peers_now if fresh else 0),
         ("qbt_stats_uploaded_bytes_total", "counter", "Uploaded since recording began", up or 0),
         ("qbt_stats_downloaded_bytes_total", "counter", "Downloaded since recording began", down or 0),
         ("qbt_stats_torrents", "gauge", "Torrents in qBittorrent", torrents),
@@ -3262,11 +3463,14 @@ def speed_history(q):
         con = db()
         raw = [tuple(r) for r in con.execute("SELECT t, up, dl FROM speed_raw WHERE t >= ? ORDER BY t", (t0,))]
         con.close()
-        if SAMPLER:
-            with SAMPLER.lock:
-                raw += [x for x in SAMPLER.recent if x[0] >= t0]
+        pending = []
+        for sm in view_samplers():
+            with sm.lock:
+                pending.append([x for x in sm.recent if x[0] >= t0])
+        if pending:
+            raw += combine_raw(pending)
         if span <= 900:
-            return {"now": now, "span": span, "step": SPEED_EVERY, "first": first,
+            return {"now": now, "span": span, "step": SPEED_EVERY if len(view_ids()) == 1 else 3, "first": first,
                     "points": [{"t": t, "up": u, "down": d} for t, u, d in raw]}
         step, rows = 10, {}
         for t, u, d in raw:
@@ -3281,7 +3485,7 @@ def speed_history(q):
     if span <= SPEED_MIN_DAYS * 86400:
         src = [tuple(r) for r in con.execute("SELECT minute, secs, up_sum, dl_sum, up_max, dl_max FROM speed_min "
                                              "WHERE minute >= ?", (t0 - t0 % 60,))]
-        src += [(k, *v) for k, v in (SAMPLER.pending_minutes() if SAMPLER else {}).items()]
+        src += [(k, *v) for k, v in combine_minutes([sm.pending_minutes() for sm in view_samplers()] or [{}]).items()]
     else:
         step = max(step, 3600)
         src = [tuple(r) for r in con.execute("SELECT hour, samples, up_sum, dl_sum, up_max, dl_max FROM speed_hour "
@@ -3521,8 +3725,8 @@ def records(con, fsql="", fargs=()):
 
 
 def summary_text():
-    """Text of the weekly summary notification: the last 7 days vs the 7 before."""
-    con = db()
+    """Text of the weekly summary notification: the last 7 days vs the 7 before, of every instance."""
+    con = view_db(resolve_view(None))
     now = int(time.time())
     a, b = now - 7 * 86400, now - 14 * 86400
     this = con.execute("SELECT SUM(up), SUM(down) FROM torrent_hour WHERE hour >= ?", (a - a % 3600,)).fetchone()
@@ -3634,7 +3838,8 @@ class Handler(BaseHTTPRequestHandler):
             name = "favicon-64.png" if u.path == "/favicon.ico" else u.path.removeprefix("/static/")
             if name in STATIC and (u.path.startswith("/static/") or u.path == "/favicon.ico"):
                 return self.send(200, STATIC[name], (HERE / "static" / name).read_bytes(), cache=True)
-            if u.path == "/metrics":
+            if u.path == "/metrics":   # everything (All), or ?i=<id> for one instance
+                VIEW.sel = resolve_view(q.get("i"))
                 return self.send(200, "text/plain; version=0.0.4; charset=utf-8", metrics().encode())
             if u.path == "/api/backup":   # a consistent copy of the statistics, also while they're written to
                 if not self.can_configure():
@@ -3669,9 +3874,10 @@ class Handler(BaseHTTPRequestHandler):
                 res = current_settings() if u.path == "/api/settings" else \
                     blocks_state(SERVER_QBT) if u.path == "/api/blocks" else block_search(q)
                 return self.send(200, "application/json", json.dumps(res).encode())
-            routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
+            VIEW.sel = resolve_view(q.get("i"))   # the instance the page shows, or All
+            routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, torrent_client(q.get("hash", ""))),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
-                      "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/dimsearch": lambda: dim_search(q), "/api/update": lambda: check_release(60 if q.get("force") else 3600), "/api/update/status": update_status, "/api/fame": lambda: hall_of_fame(q),
+                      "/api/live": lambda: live(), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/dimsearch": lambda: dim_search(q), "/api/update": lambda: check_release(60 if q.get("force") else 3600), "/api/update/status": update_status, "/api/fame": lambda: hall_of_fame(q),
                       "/api/version": lambda: {"version": __version__}}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
@@ -3686,11 +3892,15 @@ class Handler(BaseHTTPRequestHandler):
             self.send(200, "application/json", json.dumps(res).encode())
         except PermissionError as e:
             self.send(502, "application/json", json.dumps({"error": str(e)}).encode())
+        except ValueError as e:
+            self.send(400, "application/json", json.dumps({"error": str(e)}).encode())
         except (urllib.error.URLError, ConnectionError, OSError) as e:
             self.send(502, "application/json", json.dumps({"error": f"qBittorrent not reachable: {e}"}).encode())
         except Exception as e:   # a bug: answer with it instead of dropping the connection
             log("request failed:", self.path.split("?")[0], repr(e))
             self.send(500, "application/json", json.dumps({"error": "internal error"}).encode())
+        finally:
+            VIEW.sel = None
 
     def do_POST(self):
         # Only the dashboard itself may change things: same host, same origin, and a custom header that
