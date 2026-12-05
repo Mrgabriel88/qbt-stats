@@ -528,23 +528,55 @@ def tracker_host(url):
 
 # ---------------------------------------------------------------- collector
 class QBT:
-    """qBittorrent Web API client. Signs in with an API key (qBittorrent 5.2+, sent with every request),
-    with a user name and password (a session cookie, renewed when it expires), or not at all when the
-    Web UI lets this computer in without a login."""
+    """qBittorrent Web API client for one instance. Signs in with an API key (qBittorrent 5.2+, sent with every
+    request), with a user name and password (a session cookie, renewed when it expires), or not at all when the
+    Web UI lets this computer in without a login. Seedboxes: the address may include a path
+    (https://box.example.com/qbittorrent), a login in front of the Web UI (HTTP basic auth) is sent along, and a
+    self-signed certificate is accepted only when the instance says so.
 
-    def __init__(self):
-        self.opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    A rejected password isn't tried again: qBittorrent bans an address after a few failed logins, so the client
+    stops and says so until the login is changed."""
+
+    def __init__(self, conn=None):
+        c = conn or env_conn()
+        self.url = c["url"].rstrip("/")
+        self.key, self.user, self.password = c.get("key") or "", c.get("user") or "", c.get("pass") or ""
+        handlers = [urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar())]
+        if c.get("insecure"):
+            import ssl
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            handlers.append(urllib.request.HTTPSHandler(context=ctx))
+        self.opener = urllib.request.build_opener(*handlers)
         self.opener.addheaders = [("User-Agent", f"qbt-stats/{__version__}")]
-        key = os.environ.get("QBT_API_KEY", "").strip()
-        if key:
-            self.opener.addheaders.append(("Authorization", f"Bearer {key}"))
-        self.can_login = bool(os.environ.get("QBT_USER")) and not key
+        if self.key:
+            self.opener.addheaders.append(("Authorization", f"Bearer {self.key}"))
+        elif c.get("basic_user"):
+            tok = base64.b64encode(f"{c['basic_user']}:{c.get('basic_pass') or ''}".encode()).decode()
+            self.opener.addheaders.append(("Authorization", f"Basic {tok}"))
+        self.can_login = bool(self.user) and not self.key
+        self.login_refused = None   # why the last login failed; no more tries until the login changes
+        self.banned = False
 
     def login(self):
-        data = urllib.parse.urlencode({"username": os.environ["QBT_USER"],
-                                       "password": os.environ.get("QBT_PASS", "")}).encode()
-        req = urllib.request.Request(QBT_URL + "/api/v2/auth/login", data=data, headers={"Referer": QBT_URL})
-        self.opener.open(req, timeout=15).read()
+        if self.login_refused:
+            raise PermissionError(self.login_refused)
+        data = urllib.parse.urlencode({"username": self.user, "password": self.password}).encode()
+        req = urllib.request.Request(self.url + "/api/v2/auth/login", data=data, headers={"Referer": self.url})
+        try:
+            r = self.opener.open(req, timeout=15)
+            ok = r.status == 204 or r.read().strip() == b"Ok."
+        except urllib.error.HTTPError as e:
+            if e.code != 403:
+                raise
+            ok, self.banned = False, True   # 403 here: qBittorrent has banned this address for a while
+        if not ok:
+            self.login_refused = (
+                "qBittorrent has blocked this computer for a while after failed logins; check the login in the "
+                "settings, and try again later" if self.banned else
+                "qBittorrent rejected the user name or password. qbt-stats stopped trying, so qBittorrent doesn't "
+                "ban this computer; check the login in the settings")
+            raise PermissionError(self.login_refused)
 
     def _open(self, req, timeout):
         try:
@@ -561,7 +593,9 @@ class QBT:
             raise
 
     def login_hint(self):
-        if os.environ.get("QBT_API_KEY", "").strip():
+        if self.login_refused:
+            return self.login_refused
+        if self.key:
             return "qBittorrent rejected the API key; check it, or make a new one under Options → Web UI"
         if self.can_login:
             return "qBittorrent rejected the user name or password"
@@ -569,12 +603,20 @@ class QBT:
                 "under Options → Web UI, or give qbt-stats an API key")
 
     def post(self, path, **data):
-        return self._open(urllib.request.Request(QBT_URL + "/api/v2/" + path,
+        return self._open(urllib.request.Request(self.url + "/api/v2/" + path,
                                                  data=urllib.parse.urlencode(data).encode()), 60)
 
     def get(self, path, **params):
-        url = QBT_URL + "/api/v2/" + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        url = self.url + "/api/v2/" + path + ("?" + urllib.parse.urlencode(params) if params else "")
         return json.loads(self._open(url, 30))
+
+
+def env_conn():
+    """Instance 1's connection, from the settings (settings.json or environment variables)."""
+    g = os.environ.get
+    return {"url": QBT_URL, "key": g("QBT_API_KEY", "").strip(), "user": g("QBT_USER", ""), "pass": g("QBT_PASS", ""),
+            "basic_user": g("QBT_BASIC_USER", ""), "basic_pass": g("QBT_BASIC_PASS", ""),
+            "insecure": g("QBT_INSECURE", "0") == "1"}
 
 
 def _country_names():
@@ -1719,25 +1761,36 @@ def current_settings():
             "version": __version__}
 
 
-def probe_qbt(url, login):
-    """Try a qBittorrent address and login: {"result": "ok" | "login" | "down", "version"}."""
-    base = url.rstrip("/") + "/api/v2/"
-    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
-    opener.addheaders = [("User-Agent", f"qbt-stats/{__version__}")]
-    if login.get("QBT_API_KEY"):
-        opener.addheaders.append(("Authorization", f"Bearer {login['QBT_API_KEY']}"))
+def probe(conn):
+    """Try a qBittorrent address and login: {"result": "ok" | "login" | "banned" | "cert" | "down", "version"}.
+    One login at most, so a wrong password doesn't count towards qBittorrent's ban."""
+    q = QBT(conn)
     try:
-        if login.get("QBT_USER"):
-            data = urllib.parse.urlencode({"username": login["QBT_USER"], "password": login.get("QBT_PASS", "")})
-            r = opener.open(urllib.request.Request(base + "auth/login", data=data.encode(), headers={"Referer": url}),
-                            timeout=5)
-            if r.status != 204 and r.read().strip() != b"Ok.":
-                return {"result": "login"}
-        return {"result": "ok", "version": opener.open(base + "app/version", timeout=5).read().decode()[:40]}
+        if q.can_login:
+            q.login()
+        return {"result": "ok", "version": q._open(q.url + "/api/v2/app/version", 8).decode()[:40]}
+    except PermissionError:
+        return {"result": "banned" if q.banned else "login"}
     except urllib.error.HTTPError as e:
-        return {"result": "login" if e.code in (401, 403) else "down"}
+        if e.code == 403:
+            try:
+                if b"banned" in e.read().lower():
+                    return {"result": "banned"}
+            except OSError:
+                pass
+        return {"result": "login" if e.code in (401, 403) else "down", "code": e.code}
+    except urllib.error.URLError as e:
+        if "CERTIFICATE" in str(e.reason).upper():
+            return {"result": "cert"}
+        return {"result": "down"}
     except (OSError, ValueError):
         return {"result": "down"}
+
+
+def probe_qbt(url, login):
+    """The settings page's test, with its QBT_* login."""
+    return probe({**env_conn(), "url": url, "key": login.get("QBT_API_KEY", ""), "user": login.get("QBT_USER", ""),
+                  "pass": login.get("QBT_PASS", "")})
 
 
 def login_from(body, keep_saved=True):
@@ -1771,6 +1824,298 @@ def check_url(url):
     if u.scheme not in ("http", "https") or not u.netloc:
         raise ValueError("The qBittorrent address should look like http://localhost:8080")
     return url.strip().rstrip("/")
+
+
+# ---------------------------------------------------------------- instances (several qBittorrents)
+# Instance 1 is the qBittorrent from the settings above and records into stats.db, as always. Every added instance
+# records into its own file (stats-2.db …) with the same tables, so stats.db is never rewritten. instances.json
+# (readable only by you) keeps the added ones, with their logins, and the names and colours of all.
+# Removing an instance only stops it recording: its file stays and keeps counting in "All". Up to MAX_INSTANCES
+# files, the most SQLite opens together for the combined view.
+INSTANCES_FILE = DATA_DIR / "instances.json"
+MAX_INSTANCES = 10
+INSTANCE_COLORS = ["#257de0", "#e8702a", "#12a37f", "#7a5ae0", "#d6457f", "#b58b00", "#1597b5", "#8c6a46",
+                   "#5f6f80", "#c43d3d"]
+INST_LOCK = threading.Lock()
+INSTANCE_LISTENERS = []   # called after any change (the collectors start and stop with it)
+
+
+def default_instance_name():
+    if IS_MAC:
+        try:
+            n = subprocess.run(["scutil", "--get", "ComputerName"], capture_output=True, text=True, timeout=5).stdout.strip()
+            if n:
+                return " ".join(n.split())[:40]
+        except Exception:
+            pass
+    if Path("/.dockerenv").exists():
+        return "qBittorrent"
+    n = (socket.gethostname() or platform.node() or "").split(".")[0]
+    return n[:1].upper() + n[1:40] if n else "This computer"
+
+
+def _read_inst_file():
+    try:
+        d = json.loads(INSTANCES_FILE.read_text())
+        return d if isinstance(d, dict) and isinstance(d.get("instances"), list) else {"instances": []}
+    except (OSError, ValueError):
+        return {"instances": []}
+
+
+def _write_inst_file(d):
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = INSTANCES_FILE.with_suffix(".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(d, f, indent=2)
+    os.replace(tmp, INSTANCES_FILE)
+
+
+def instances():
+    """Every instance, recording or removed, instance 1 first: {id, name, color, db, active, removed, conn …}."""
+    saved = {i.get("id"): i for i in _read_inst_file()["instances"] if isinstance(i, dict)}
+    one = saved.get(1) or {}
+    out = [{"id": 1, "name": one.get("name") or default_instance_name(), "color": one.get("color") or INSTANCE_COLORS[0],
+            "db": "stats.db", "active": True, "removed": None, "added": one.get("added"), "conn": env_conn()}]
+    for i in sorted((v for k, v in saved.items() if isinstance(k, int) and k > 1), key=lambda v: v["id"]):
+        conn = {k: i.get(k, "") for k in ("url", "key", "user", "pass", "basic_user", "basic_pass")}
+        conn["insecure"] = bool(i.get("insecure"))
+        out.append({"id": i["id"], "name": i.get("name") or f"qBittorrent {i['id']}",
+                    "color": i.get("color") or INSTANCE_COLORS[(i["id"] - 1) % len(INSTANCE_COLORS)],
+                    "db": f"stats-{i['id']}.db", "active": bool(i.get("active", True)), "removed": i.get("removed"),
+                    "added": i.get("added"), "conn": conn})
+    return out
+
+
+def instance(iid):
+    for i in instances():
+        if i["id"] == iid:
+            return i
+    raise ValueError("There's no such qBittorrent instance.")
+
+
+def instance_public(i, full=False):
+    """What the page may see: never a key or password, and the address only where settings can be changed."""
+    out = {k: i[k] for k in ("id", "name", "color", "active", "removed", "added")}
+    if full:
+        c = i["conn"]
+        out.update(url=c["url"], login="key" if c.get("key") else "user" if c.get("user") else "none",
+                   user=c.get("user", ""), basic=bool(c.get("basic_user")), basic_user=c.get("basic_user", ""),
+                   insecure=bool(c.get("insecure")), plain_http=plain_http_warning(c["url"]))
+    return out
+
+
+def plain_http_warning(url):
+    """A password sent over plain http to something outside this computer and the home network can be read
+    on its way."""
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "http":
+        return False
+    host = (u.hostname or "").lower()
+    if host in ("localhost",) or host.endswith(".local") or "." not in host and ":" not in host:
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+        return not (ip.is_loopback or ip.is_private or ip.is_link_local)
+    except ValueError:
+        return True   # a name on the internet
+
+
+def has_stats(path):
+    if not path.exists():
+        return False
+    try:
+        con = sqlite3.connect(path, timeout=30)
+        n = con.execute("SELECT (SELECT COUNT(*) FROM torrent_hour) + (SELECT COUNT(*) FROM speed_min)").fetchone()[0]
+        con.close()
+        return n > 0
+    except sqlite3.Error:
+        return True   # can't tell: keep it
+
+
+def conn_from(body, old=None, keep_saved=True):
+    """An instance's connection from the page's form. An empty key or password keeps the saved one, but only for
+    the same address: a saved secret is never sent to an address it wasn't saved for."""
+    url = check_url(body.get("url"))
+    old = old or {}
+    same = keep_saved and old.get("url") == url
+    kind = body.get("login")
+    c = {"url": url, "key": "", "user": "", "pass": "", "insecure": bool(body.get("insecure"))}
+    if kind == "key":
+        c["key"] = (body.get("key") or "").strip() or (old.get("key", "") if same else "")
+        if not c["key"]:
+            raise ValueError("Enter the API key from qBittorrent (Options → Web UI → API key).")
+    elif kind == "user":
+        c["user"] = (body.get("user") or "").strip()
+        if not c["user"]:
+            raise ValueError("Enter the qBittorrent user name.")
+        c["pass"] = body.get("pass") or (old.get("pass", "") if same and c["user"] == old.get("user") else "")
+        if not c["pass"]:
+            raise ValueError("Enter the qBittorrent password.")
+    elif kind != "none":
+        raise ValueError("unknown login type")
+    c["basic_user"] = (body.get("basic_user") or "").strip()
+    c["basic_pass"] = body.get("basic_pass") or (old.get("basic_pass", "") if same and c["basic_user"] == old.get("basic_user") else "")
+    if c["basic_user"] and c["key"]:
+        raise ValueError("An API key and a login in front of the Web UI can't be used together (both use the same "
+                         "header); sign in with the qBittorrent user name and password instead.")
+    return c
+
+
+def _name(body, default):
+    n = " ".join(str(body.get("name") or "").split())[:40]
+    return n or default
+
+
+def _color(body, default):
+    c = str(body.get("color") or "")
+    return c if c in INSTANCE_COLORS or re.fullmatch(r"#[0-9a-fA-F]{6}", c) else default
+
+
+def _changed():
+    for f in INSTANCE_LISTENERS:
+        try:
+            f()
+        except Exception as e:
+            log("instances: couldn't apply the change:", e)
+
+
+def instance_test(body, local=True):
+    old = instance(int(body["id"]))["conn"] if body.get("id") else None
+    c = conn_from(body, old, local)
+    return {**probe(c), "plain_http": plain_http_warning(c["url"])}
+
+
+def instance_add(body, local=True):
+    c = conn_from(body, None, local)
+    with INST_LOCK:
+        all_ = instances()
+        if len(all_) >= MAX_INSTANCES:
+            raise ValueError(f"qbt-stats keeps up to {MAX_INSTANCES} instances, including removed ones that still "
+                             "have statistics. Delete the statistics of one you don't need any more first.")
+        norm = lambda u: u.rstrip("/").lower()
+        if any(norm(i["conn"]["url"]) == norm(c["url"]) for i in all_):
+            raise ValueError("This qBittorrent is already added.")
+        p = probe(c)
+        if p["result"] != "ok":
+            raise ValueError({"login": "qBittorrent didn't accept the login.", "banned": "qBittorrent has blocked "
+                              "this computer for a while after failed logins; try again later.",
+                              "cert": "The address's certificate isn't trusted. If it's your own seedbox with a "
+                              "self-signed certificate, tick “Trust its certificate”.",
+                              }.get(p["result"], "qBittorrent didn't answer at this address."))
+        d = _read_inst_file()
+        iid = max(i["id"] for i in all_) + 1
+        used = {i["color"] for i in all_}
+        color = next((x for x in INSTANCE_COLORS if x not in used), INSTANCE_COLORS[(iid - 1) % len(INSTANCE_COLORS)])
+        host = urllib.parse.urlparse(c["url"]).hostname or "qBittorrent"
+        entry = {"id": iid, "name": _name(body, host), "color": _color(body, color), "active": True, "removed": None,
+                 "added": int(time.time()), **c}
+        stale = DATA_DIR / f"stats-{iid}.db"   # left over from a deleted instance with this number: start clean
+        if stale.exists():
+            _set_aside(stale)
+        d["instances"].append(entry)
+        _write_inst_file(d)
+    log(f"instances: added {entry['name']} ({c['url']})")
+    _changed()
+    return instance_public(instance(iid), True)
+
+
+def instance_update(body, local=True):
+    """Rename, recolour, or (instances 2 and up) change the address or login."""
+    iid = int(body["id"])
+    with INST_LOCK:
+        cur = instance(iid)
+        d = _read_inst_file()
+        e = next((i for i in d["instances"] if i.get("id") == iid), None)
+        if e is None:
+            e = {"id": iid}
+            d["instances"].append(e)
+        e["name"] = _name(body, cur["name"]) if "name" in body else cur["name"]
+        e["color"] = _color(body, cur["color"]) if "color" in body else cur["color"]
+        if iid > 1 and body.get("url"):
+            c = conn_from(body, cur["conn"], local)
+            if c != cur["conn"]:
+                if probe(c)["result"] != "ok":
+                    raise ValueError("qBittorrent didn't accept this address or login; nothing was changed.")
+                e.update(c)
+        _write_inst_file(d)
+    _changed()
+    return instance_public(instance(iid), True)
+
+
+def instance_remove(body, local=True):
+    """Stop recording an instance. Its statistics stay and keep counting; one that never recorded anything is
+    removed completely."""
+    iid = int(body["id"])
+    if iid == 1:
+        raise ValueError("The first instance can't be removed; change its address in the settings instead.")
+    with INST_LOCK:
+        cur = instance(iid)
+        d = _read_inst_file()
+        path = DATA_DIR / cur["db"]
+        if has_stats(path):
+            for e in d["instances"]:
+                if e.get("id") == iid:
+                    e.update(active=False, removed=int(time.time()))
+            gone = False
+        else:
+            d["instances"] = [e for e in d["instances"] if e.get("id") != iid]
+            gone = True
+        _write_inst_file(d)
+    if gone:
+        _changed()   # the collector lets go of the file first
+        for f in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+            try:
+                f.unlink()
+            except FileNotFoundError:
+                pass
+    else:
+        _changed()
+    log(f"instances: removed {cur['name']}" + (" (it had no statistics)" if gone else "; its statistics stay"))
+    return {"removed": iid, "deleted": gone}
+
+
+def instance_reconnect(body, local=True):
+    iid = int(body["id"])
+    with INST_LOCK:
+        d = _read_inst_file()
+        for e in d["instances"]:
+            if e.get("id") == iid:
+                e.update(active=True, removed=None)
+        _write_inst_file(d)
+    _changed()
+    return instance_public(instance(iid), True)
+
+
+def _set_aside(path):
+    """Never delete statistics outright: move the file to deleted/ in the data folder."""
+    dest = DATA_DIR / "deleted"
+    dest.mkdir(exist_ok=True)
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    for f in (path, path.with_name(path.name + "-wal"), path.with_name(path.name + "-shm")):
+        if f.exists():
+            os.replace(f, dest / f"{path.stem}-{stamp}{f.name[len(path.stem):]}")   # stats-2-<time>.db(-wal)
+
+
+def instance_delete(body, local=True):
+    """Delete a removed instance's statistics: they no longer count in "All". The file is moved to deleted/ in
+    the data folder, so a mistake can still be undone by hand. Needs its name typed as confirmation."""
+    iid = int(body["id"])
+    if iid == 1:
+        raise ValueError("The first instance's statistics can't be deleted here.")
+    with INST_LOCK:
+        cur = instance(iid)
+        if cur["active"]:
+            raise ValueError("Remove the instance first.")
+        if (body.get("confirm") or "").strip() != cur["name"]:
+            raise ValueError(f"Type the instance's name, {cur['name']}, to confirm.")
+        d = _read_inst_file()
+        d["instances"] = [e for e in d["instances"] if e.get("id") != iid]
+        _write_inst_file(d)
+    _changed()
+    _set_aside(DATA_DIR / cur["db"])
+    log(f"instances: deleted the statistics of {cur['name']}")
+    return {"deleted": iid}
 
 
 def test_settings(body, local=True):
@@ -3195,6 +3540,11 @@ STATIC = {"icon.svg": "image/svg+xml", "icon-192.png": "image/png", "icon-512.pn
           "manifest.webmanifest": "application/manifest+json"}
 
 
+INSTANCE_ROUTES = {"/api/instances/test": instance_test, "/api/instances/add": instance_add,
+                   "/api/instances/update": instance_update, "/api/instances/remove": instance_remove,
+                   "/api/instances/reconnect": instance_reconnect, "/api/instances/delete": instance_delete}
+
+
 class Handler(BaseHTTPRequestHandler):
     def is_local(self):
         """May this request change anything? Only from this computer itself, or from QBT_STATS_ACT_FROM."""
@@ -3255,6 +3605,11 @@ class Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return
+            if u.path == "/api/instances":   # names and colours for everyone; addresses only where settings can change
+                full = self.can_configure()
+                return self.send(200, "application/json", json.dumps(
+                    {"instances": [instance_public(i, full) for i in instances()], "max": MAX_INSTANCES,
+                     "can_manage": full}).encode())
             if u.path in ("/api/settings", "/api/blocks", "/api/blocks/search"):
                 if not self.can_configure():
                     return self.send(403, "application/json", b'{"error": "only on the computer qbt-stats runs on"}')
@@ -3290,7 +3645,7 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         local = self.is_local()
         allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library",
-                                                        "/api/update/install") else local
+                                                        "/api/update/install") or self.path in INSTANCE_ROUTES else local
         if (not allowed or self.headers.get("X-QBT-Stats") != "1"
                 or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
@@ -3313,6 +3668,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = library_change(body)
             elif self.path == "/api/update/install":
                 res = start_update()
+            elif self.path in INSTANCE_ROUTES:
+                res = INSTANCE_ROUTES[self.path](body, local)
             else:
                 return self.send(404, "text/plain", b"not found")
             self.send(200, "application/json", json.dumps(res).encode())
