@@ -77,7 +77,7 @@ Please report findings as issues with the Windows version, the Python version (`
 
 ## Releasing a version
 
-1. Bump the version in `qbt_stats.py` (`__version__`) and `.claude-plugin/plugin.json`, and add a section to `CHANGELOG.md`.
+1. Bump the version in `qbt_stats.py` (`__version__`) and `.claude-plugin/plugin.json`, and add a section to `CHANGELOG.md`. Changes merged before a release wait under `## Unreleased`: rename that heading to the version (the release notes are taken from the section called exactly `## <version>`).
 2. Merge that to `main`.
 3. Tag it: `git tag -a v0.2.0 -m "qbt-stats 0.2.0" && git push origin v0.2.0`.
 
