@@ -1,5 +1,5 @@
-# Checks every push: the service starts and answers on Linux, macOS and Windows, the Windows
-# installer works end to end, and the Docker image builds.
+# Checks every push: the service starts and answers on Linux, macOS and Windows, the end-to-end tests pass,
+# the Windows installer works end to end, and the Docker image builds.
 name: CI
 on:
   push:
@@ -36,6 +36,28 @@ jobs:
           python install.py --help
           python install.py --settings-only --port 8900 --no-notify
           python -c "import json,os; c=json.load(open(os.path.join(os.environ['QBT_STATS_DIR'],'settings.json'))); assert c['QBT_STATS_PORT']==8900, c; print(c)"
+
+  end-to-end:
+    # several instances against pretend qBittorrents, one instance against the last release on made-up statistics,
+    # and the in-app update and beta channel against a pretend GitHub (described at the top of each file)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # the release tags, for the comparison and the update from 0.5.0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Several instances
+        run: python tests/instances.py
+      - name: Same answers as the last release
+        run: python tests/compare.py
+      - name: In-app update and betas
+        run: python tests/update.py
 
   oldest-python:
     # the oldest supported Python; setup-python no longer offers 3.9 on current runners

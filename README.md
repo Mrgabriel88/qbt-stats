@@ -276,6 +276,60 @@ Good to know:
 - Nothing else is downloaded, and there is no telemetry.
 - All statistics are kept in one SQLite file, `stats.db`, in the data folder.
 
+## What's stored, and for how long
+
+Everything is in the data folder (see the table under [From source](#from-source); `/data` in Docker):
+
+| File | What's in it |
+|---|---|
+| `stats.db` | all statistics, in one SQLite file: usually a few MB, a few tens of MB after years with many torrents |
+| `stats-2.db`, `stats-3.db`, … and `instances.json` | with several qBittorrents: each added one's statistics, and their addresses and logins (readable only by you) |
+| `deleted/` | the statistics of qBittorrents you deleted, kept here until you remove the folder yourself |
+| `settings.json` | your settings and the qBittorrent login, readable only by you |
+| `asn.db`, `vpn-ipv4.txt`, `datacenter-ipv4.txt` | the offline ISP and VPN lists, refreshed weekly |
+| `update/` | the previous version, kept by *Update now* so it can go back if the new one doesn't start |
+
+How long each kind of data is kept:
+
+| | Kept |
+|---|---|
+| Upload and download per torrent, country, ISP, client and tracker (per hour and per day) | forever |
+| Average and peak speed per hour, peers, uptime, disk space | forever |
+| Speed per minute (the zoomed-in speed chart) | 35 days |
+| Every speed sample, 1.5 seconds apart (the Live chart's last hour) | 1 hour |
+| Torrents you've removed from qBittorrent | their traffic forever; the torrent itself leaves the list after an hour |
+
+Nothing is ever sent anywhere (see [Privacy](#privacy)).
+
+**Backups:** ⚙︎ → *Download a backup* saves a consistent copy of `stats.db`, also while qbt-stats is running. To restore it, stop qbt-stats, put the file in the data folder as `stats.db`, and start it again. Copying `stats.db` itself while qbt-stats runs can give a broken copy.
+
+## Slow hardware (Raspberry Pi, NAS)
+
+qbt-stats asks qBittorrent for three things, at these intervals:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `QBT_STATS_SPEED_EVERY` | `1.5` s | the current speed: one tiny request, for the Live chart |
+| `QBT_STATS_PEERS_EVERY` | `10` s | the connected peers: only what changed since the last time |
+| `QBT_STATS_INTERVAL` | `30` s | the torrent list and traffic per torrent |
+
+On a small machine with thousands of torrents, raising them takes load off both qBittorrent and qbt-stats, for example `QBT_STATS_SPEED_EVERY=5`, `QBT_STATS_PEERS_EVERY=30` and `QBT_STATS_INTERVAL=60`. The totals stay exact: traffic is counted from qBittorrent's own counters, so a longer interval only makes the charts less fine-grained.
+
+Set them as environment variables (`-e` in Docker), or add them to `settings.json` in the data folder, e.g. `"QBT_STATS_INTERVAL": 60`, and restart qbt-stats.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| The dashboard is empty, or shows only a few minutes | That's normal on the first day: statistics build up while qBittorrent runs. Reload the page after an hour or so. |
+| *qBittorrent rejected the user name or password* (HTTP 401/403) | Check the user name and password, or the API key, in ⚙︎ → Settings. qbt-stats tries a wrong password only once and then waits for you to change it, so it doesn't get you banned. |
+| *qBittorrent has blocked this computer for a while* | After too many wrong passwords qBittorrent bans the address for a while (*Options → Web UI → Ban client after consecutive failures*). Wait for the ban to end, or restart qBittorrent, then enter the right login. |
+| *Can't reach qBittorrent* | Check that the Web UI is on (*Options → Web UI*) and that `QBT_URL` has the right address and port. Open that address in a browser on the same machine. |
+| In Docker, qBittorrent can't be reached | Inside a container, `localhost` is the container itself. Use `http://host.docker.internal:8080` with `--add-host host.docker.internal:host-gateway` (as in the example above), the Compose service name, or run qbt-stats with `--network host` and `http://localhost:8080`. |
+| In Docker, the login fails although it's right | qBittorrent sees the container as another computer, so *Bypass authentication for clients on localhost* doesn't apply. Use an API key, a user name and password, or add the Docker network to the whitelisted subnets. |
+| Another device can't open the dashboard | See [Opening it from other devices](#opening-it-from-other-devices): the firewall, or *Other devices at home may open it* in the settings. |
+| Something else | Look at the log: `~/Library/Logs/qbt-stats.log` on macOS, `journalctl --user -u qbt-stats` on Linux, `qbt-stats.log` in the data folder on Windows, `docker logs qbt-stats` in Docker. Then [open an issue](https://github.com/Mrgabriel88/qbt-stats/issues) with the lines around the error (they contain no passwords). |
+
 ## Platform status
 
 The project was developed and is used daily on **macOS**.

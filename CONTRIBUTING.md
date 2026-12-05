@@ -24,6 +24,7 @@ Small, focused pull requests are easiest to review. For bigger ideas, open an is
 | `world.json` | the map, made by `scripts/build_world.py` |
 | `static/` | the app icon (`icon.svg`, PNGs made from `icon-full.svg`) and the web-app manifest |
 | `tests/smoke.py` | starts the service without qBittorrent and checks it answers |
+| `tests/instances.py`, `tests/compare.py`, `tests/update.py` | end to end: several instances, same answers as the last release, the in-app update and betas (`tests/harness.py` holds the shared parts) |
 | `scripts/demo_data.py`, `scripts/fake_qbittorrent.py` | made-up data and a pretend qBittorrent, for trying things and for screenshots |
 | `packaging/qbt-stats.rb` | Homebrew formula template |
 | `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) |
@@ -52,11 +53,16 @@ Open http://localhost:8897. To use your real qBittorrent instead, leave out `QBT
 
 `dashboard.html` is read on every page load, so a browser reload shows your changes. Changes to `qbt_stats.py` need a restart.
 
-Tests:
+Tests (CI runs them all on every pull request):
 
 ```bash
-python tests/smoke.py
+python tests/smoke.py        # a few seconds
+python tests/instances.py    # about a minute: several pretend qBittorrents, logins, recording, All, actions
+python tests/compare.py      # one instance answers exactly like the last release (needs the git tags)
+python tests/update.py       # in-app update and betas against a pretend GitHub (macOS and Linux, needs ssh-keygen)
 ```
+
+They use test ports from 18120 up and temporary folders, never your installed copy or your qBittorrent.
 
 ## Testing on Windows
 
