@@ -202,6 +202,30 @@ body[data-view="fame"] #periods, body[data-view="fame"] #range { display: none !
 .more-btn + .csv-btn { margin-top: 10px; }
 .upd-out:empty { display: none; }
 .upd-out .notes { margin: 6px 0; padding: 8px 10px; background: var(--surface-2, rgba(127,127,127,.08)); border-radius: 6px; font-size: 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
+/* release notes: the changelog's New / Changed / Fixed as short lists; each item's details open on a click */
+.rn { margin: 10px 0 12px; border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px 10px; max-height: 52vh; overflow: auto; }
+.rn-call { margin: 10px 0 2px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; background: color-mix(in srgb, var(--violet) 10%, transparent); }
+.rn-sec h4 { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+.rn-tag { --c: var(--text-secondary); padding: 2px 8px; border-radius: 999px; font-size: 11.5px; letter-spacing: .02em;
+  color: var(--c); background: color-mix(in srgb, var(--c) 13%, transparent); }
+.rn-sec.new .rn-tag { --c: var(--st-connected); } .rn-sec.changed .rn-tag { --c: var(--up); } .rn-sec.fixed .rn-tag { --c: var(--down); }
+.rn ul { list-style: none; margin: 0; padding: 0; max-height: none; font-size: 13px; }
+.rn li { border-top: 1px solid var(--grid); }
+.rn li:first-child { border-top: 0; }
+.rn summary, .rn .rn-plain { display: flex; gap: 8px; padding: 7px 2px; line-height: 1.4; list-style: none; }
+.rn summary { cursor: pointer; color: var(--text-primary); }
+.rn .rn-plain { color: var(--text-primary); }
+.rn summary::-webkit-details-marker { display: none; }
+.rn summary::before { content: "›"; flex: none; width: 10px; color: var(--text-secondary); transition: transform .15s; }
+.rn .rn-plain::before { content: "·"; flex: none; width: 10px; color: var(--text-secondary); text-align: center; }
+.rn details[open] summary::before { transform: rotate(90deg); }
+.rn .rn-body { padding: 0 2px 9px 18px; font-size: 12.5px; line-height: 1.5; color: var(--text-secondary); }
+.rn .rn-body p { margin: 0 0 4px; }
+.rn .rn-body ul, .rn .rn-body ol { padding-left: 18px; margin: 4px 0 0; }
+.rn .rn-body ul { list-style: disc; } .rn .rn-body ol { list-style: decimal; }
+.rn .rn-body li { border: 0; padding: 1px 0; }
+.rn code { font-size: 11.5px; padding: 0 4px; border-radius: 4px; background: var(--surface-0); }
+.rn-more { margin: 4px 0 2px 18px; font-size: 12px; }
 .upd-out code { font-size: 12px; }
 h2 { font-size: 14px; margin: 0 0 12px; font-weight: 600; }
 h2 .sub { font-weight: 400; }
@@ -3219,6 +3243,51 @@ function renderCap(c) {
       : fc == null ? " · a forecast follows after the first day"
       : ` · at this pace about <b>${dec(c.forecast)}</b> by ${day(c.end - 1)}` + (fc >= 1 ? ` — <b style="color:var(--danger)">${dec(c.forecast - c.limit)} over</b>; an upload limit would help` : `, ${dec(c.limit - c.forecast)} to spare`));
 }
+// ---- release notes: GitHub's release text (the CHANGELOG section, Markdown) as New / Changed / Fixed lists.
+// Each item's bold start is its headline; the rest opens on a click. The release date (shown already) and the
+// install steps (the settings say how to update) are left out.
+const mdInline = t => esc(t).replace(/`([^`]+)`/g, "<code>$1</code>").replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
+  .replace(/(^|[^*\w])\*([^*\s][^*]*?)\*/g, "$1<i>$2</i>")
+  .replace(/\[([^\]]+)\]\((https:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>');
+function splitHead(t) {
+  const m = t.match(/^\*\*(.+?)\*\*/);
+  if (!m) return [t, ""];
+  const rest = t.slice(m[0].length), i = rest.indexOf(": ");
+  if (/^:\s/.test(rest)) return [m[0], rest.slice(1).trim()];
+  if (/[.!]$/.test(m[1])) return [`**${m[1].replace(/\.$/, "")}**`, rest.trim()];
+  if (i >= 0 && i < 110) return [m[0] + rest.slice(0, i), rest.slice(i + 2)];
+  return [t, ""];
+}
+function releaseNotes(md) {
+  const secs = [], calls = [];
+  let sec = null, item = null;
+  for (const line of String(md || "").replace(/\r/g, "").split("\n")) {
+    let m;
+    if (/^###\s+Install\b/i.test(line)) break;
+    if ((m = line.match(/^#{2,4}\s+(.+)/))) { sec = { title: m[1].trim(), items: [] }; secs.push(sec); item = null; continue; }
+    if (/^Released\s/.test(line) || !line.trim()) continue;
+    if ((m = line.match(/^>\s?(.*)/))) { calls.push(m[1]); continue; }
+    if (!sec) { sec = { title: "", items: [] }; secs.push(sec); }
+    if ((m = line.match(/^[-*]\s+(.*)/))) { item = { text: m[1], sub: [], more: [] }; sec.items.push(item); }
+    else if ((m = line.match(/^\s+(?:[-*]|(\d+)\.)\s+(.*)/)) && item) item.sub.push({ n: !!m[1], t: m[2] });
+    else if (item) item.more.push(line.trim());
+    else { item = { text: line.trim(), sub: [], more: [] }; sec.items.push(item); }
+  }
+  if (!secs.some(x => x.items.length)) return md ? `<div class="notes">${esc(md)}</div>` : "";
+  const SHOW = 5, kind = t => /^new|^added/i.test(t) ? "new" : /^chang|^improv/i.test(t) ? "changed" : /^fix/i.test(t) ? "fixed" : "";
+  const li = it => {
+    const [head, body] = splitHead(it.text), sub = it.sub, list = sub.length ? `<${sub[0].n ? "ol" : "ul"}>${sub.map(x => `<li>${mdInline(x.t)}</li>`).join("")}</${sub[0].n ? "ol" : "ul"}>` : "";
+    const text = (body ? `<p>${mdInline(body[0].toUpperCase() + body.slice(1))}</p>` : "") + list + it.more.map(p => `<p>${mdInline(p)}</p>`).join("");
+    return text ? `<li><details><summary><span>${mdInline(head)}</span></summary><div class="rn-body">${text}</div></details></li>`
+      : `<li><div class="rn-plain"><span>${mdInline(head)}</span></div></li>`;
+  };
+  return `<div class="rn">` + calls.map(c => `<div class="rn-call">${mdInline(c)}</div>`).join("") +
+    secs.filter(x => x.items.length).map((x, si) => `<section class="rn-sec ${kind(x.title)}">` +
+      (x.title ? `<h4><span class="rn-tag">${esc(x.title)}</span>${x.items.length}</h4>` : "") +
+      `<ul>${x.items.slice(0, SHOW).map(li).join("")}` +
+      (x.items.length > SHOW ? `</ul><ul hidden>${x.items.slice(SHOW).map(li).join("")}</ul><button class="btn small rn-more" data-rn-more>Show ${x.items.length - SHOW} more</button>` : "</ul>") +
+      `</section>`).join("") + `</div>`;
+}
 // ---- updates: the newest release on GitHub, and how to get it for the way this copy was installed
 const HOW_TO_UPDATE = {
   installer: v => `Download <a href="https://github.com/Mrgabriel88/qbt-stats/releases/tag/v${esc(v)}" target="_blank" rel="noopener">the zip</a>, unzip it and open the installer again, or run <code>python3 install.py</code> from it. With Claude Code, just ask <i>“Update qbt-stats”</i>. Your statistics and settings are kept.`,
@@ -3236,7 +3305,7 @@ function showUpdate(u) {
   $("#upd-out").innerHTML = lastNote + (u.error && !L ? `Couldn't check: ${esc(u.error)}.`
     : !L ? "" : !u.newer ? `✓ You have the newest version${u.checked ? ` <span class="sub">(checked ${esc(dtStr(u.checked))})</span>` : ""}.`
     : `<b>qbt-stats ${esc(L.version)} is available</b>${L.beta ? ` <span class="upd-beta">beta</span>` : ""}${L.published ? ` <span class="sub">since ${esc(day(L.published))}</span>` : ""}.` +
-      (L.notes ? `<div class="notes">${esc(L.notes.replace(/\r/g, ""))}</div>` : "") +
+      (L.notes ? releaseNotes(L.notes) : "") +
       (inApp ? `<div class="upd-now"><button class="btn primary" id="upd-install">⤓ Update now</button>
           <span class="sub">About a minute. qbt-stats tests the new version first, backs up your statistics, and goes back to ${esc(u.current)} by itself if the new one doesn't start.</span></div>
           <div id="upd-progress" class="upd-progress" role="status"></div>
@@ -3244,6 +3313,7 @@ function showUpdate(u) {
         : `<div>${(HOW_TO_UPDATE[u.kind] || HOW_TO_UPDATE.installer)(L.version, L.beta)}</div>`) +
       `<div><a href="${esc(L.url || "https://github.com/Mrgabriel88/qbt-stats/releases")}" target="_blank" rel="noopener">See the release</a></div>`);
   if (inApp) $("#upd-install").onclick = () => installUpdate(L.version);
+  $$("#upd-out [data-rn-more]").forEach(b => b.onclick = () => { b.previousElementSibling.hidden = false; b.remove(); });
 }
 // Update now: the server downloads, checks, test-runs and installs; this shows its steps and reloads into the new version
 const UPD_STEPS = { downloading: "⤓", verifying: "🔍", testing: "🧪", installing: "📦", restarting: "🔄" };
