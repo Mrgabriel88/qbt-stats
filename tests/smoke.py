@@ -25,6 +25,14 @@ def get(path, host=f"localhost:{PORT}"):
         return e.code, e.read()
 
 
+def install_files():
+    """FILES in install.py: what the installer and the in-app update install."""
+    import ast
+    tree = ast.parse((ROOT / "install.py").read_text())
+    return set(next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", None) == "FILES" for t in n.targets)))
+
+
 def main():
     with tempfile.TemporaryDirectory() as d:
         env = {**os.environ, "QBT_STATS_DIR": d, "QBT_STATS_PORT": str(PORT), "QBT_STATS_NOTIFY": "0",
@@ -68,6 +76,7 @@ def main():
                                            ("testbox.lan.evil.example", "other.lan", "testbox.com", "example.home")),
                 "own name on the wrong port refused": get("/", host="testbox.lan:9999")[0] == 403,
                 "database created": (Path(d) / "stats.db").exists(),
+                "install.py lists every module": install_files() >= {f"qbtstats/{p.name}" for p in (ROOT / "qbtstats").glob("*.py")},
             }
             for k, v in checks.items():
                 print(f"{'ok ' if v else 'FAIL'}  {k}: {v}")

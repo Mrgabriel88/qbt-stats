@@ -17,7 +17,8 @@ Small, focused pull requests are easiest to review. For bigger ideas, open an is
 
 | File | What it is |
 |---|---|
-| `qbt_stats.py` | the whole service: collector, database, web server (Python standard library only) |
+| `qbt_stats.py` | starts the service; lists every setting (environment variables) at the top |
+| `qbtstats/` | the service, one module per job (Python standard library only); `qbtstats/__init__.py` has the version and a map of the modules |
 | `dashboard.html` | the whole page: HTML, CSS and JavaScript in one file, no build step |
 | `install.py` | installer for launchd (macOS), systemd (Linux) and Task Scheduler (Windows) |
 | `installers/` | the double-click `.command` and `.bat` files that ship in the release zip |
@@ -51,7 +52,9 @@ QBT_STATS_DIR=demo-data QBT_STATS_PORT=8897 QBT_URL=http://127.0.0.1:18080 QBT_S
 
 Open http://localhost:8897. To use your real qBittorrent instead, leave out `QBT_URL` and point `QBT_STATS_DIR` at an empty folder.
 
-`dashboard.html` is read on every page load, so a browser reload shows your changes. Changes to `qbt_stats.py` need a restart.
+`dashboard.html` is read on every page load, so a browser reload shows your changes. Changes to the Python code need a restart.
+
+A new module in `qbtstats/` must also be added to `FILES` in `install.py`: the installer and the in-app update install exactly that list (`tests/smoke.py` checks it).
 
 Tests (CI runs them all on every pull request):
 
@@ -86,7 +89,7 @@ Please report findings as issues with the Windows version, the Python version (`
 
 ## Releasing a version
 
-1. Bump the version in `qbt_stats.py` (`__version__`) and `.claude-plugin/plugin.json`, and add a section to `CHANGELOG.md`. Changes merged before a release wait under `## Unreleased`: rename that heading to the version (the release notes are taken from the section called exactly `## <version>`).
+1. Bump the version in `qbtstats/__init__.py` (`__version__`) and `.claude-plugin/plugin.json`, and add a section to `CHANGELOG.md`. Changes merged before a release wait under `## Unreleased`: rename that heading to the version (the release notes are taken from the section called exactly `## <version>`).
 2. Merge that to `main`.
 3. Tag it: `git tag -a v0.2.0 -m "qbt-stats 0.2.0" && git push origin v0.2.0`.
 

@@ -1,4 +1,4 @@
-# Publishing a version: push a tag such as v0.2.0 (it must match __version__ in qbt_stats.py).
+# Publishing a version: push a tag such as v0.2.0 (it must match __version__ in qbtstats/__init__.py).
 # This then
 #   1. attaches qbt-stats-<version>.zip (with the double-click installers), .tar.gz and SHA256SUMS (which the
 #      in-app update checks the download against) to a GitHub release,
@@ -26,8 +26,8 @@ jobs:
         name: Check the tag matches the version
         run: |
           V="${GITHUB_REF_NAME#v}"
-          CODE=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' qbt_stats.py)
-          [ "$V" = "$CODE" ] || { echo "tag $GITHUB_REF_NAME but qbt_stats.py says $CODE"; exit 1; }
+          CODE=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' qbtstats/__init__.py)
+          [ "$V" = "$CODE" ] || { echo "tag $GITHUB_REF_NAME but qbtstats/__init__.py says $CODE"; exit 1; }
           echo "$V" | grep -Eq '^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-beta\.[0-9]{1,3})?$' \
             || { echo "$V isn't a version the app accepts (0.6.0 or 0.6.0-beta.1)"; exit 1; }
           case "$V" in *-beta.*) B=true ;; *) B=false ;; esac
@@ -44,6 +44,7 @@ jobs:
           cp qbt_stats.py dashboard.html world.json install.py README.md LICENSE CHANGELOG.md \
              Dockerfile docker-compose.yml "dist/$D/"
           cp -R static "dist/$D/"
+          mkdir "dist/$D/qbtstats" && cp qbtstats/*.py "dist/$D/qbtstats/"
           cp installers/* "dist/$D/"
           chmod +x "dist/$D/"*.command "dist/$D/install.py" "dist/$D/qbt_stats.py"
           cd dist

@@ -28,8 +28,16 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+# Every file of the program. A plain list: older versions' in-app update reads it (never runs it) to know what to
+# install, so a new module must be added here (tests/smoke.py checks).
 FILES = ("qbt_stats.py", "dashboard.html", "world.json", "static/icon.svg", "static/icon-192.png", "static/icon-512.png",
-         "static/apple-touch-icon.png", "static/favicon-64.png", "static/manifest.webmanifest")
+         "static/apple-touch-icon.png", "static/favicon-64.png", "static/manifest.webmanifest",
+         "qbtstats/__init__.py", "qbtstats/actions.py", "qbtstats/blocking.py", "qbtstats/collector.py",
+         "qbtstats/config.py", "qbtstats/database.py", "qbtstats/datacap.py", "qbtstats/details.py",
+         "qbtstats/fame.py", "qbtstats/instances.py", "qbtstats/iplists.py", "qbtstats/library.py",
+         "qbtstats/metrics.py", "qbtstats/peerinfo.py", "qbtstats/qbittorrent.py", "qbtstats/queries.py",
+         "qbtstats/runner.py", "qbtstats/server.py", "qbtstats/settings.py", "qbtstats/signature.py",
+         "qbtstats/updates.py", "qbtstats/view.py")
 IS_MAC, IS_WIN = sys.platform == "darwin", os.name == "nt"
 
 
@@ -52,7 +60,8 @@ def python():
 
 
 def version():
-    m = re.search(r'^__version__ = "([^"]+)"', (HERE / "qbt_stats.py").read_text(), re.M)
+    f = HERE / "qbtstats" / "__init__.py"
+    m = re.search(r'^__version__ = "([^"]+)"', (f if f.exists() else HERE / "qbt_stats.py").read_text(), re.M)
     return m.group(1) if m else "?"
 
 

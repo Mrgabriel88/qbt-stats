@@ -12,6 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends tzdata \
  && useradd --uid 1000 --create-home qbtstats && mkdir /data && chown qbtstats /data
 WORKDIR /app
 COPY qbt_stats.py dashboard.html world.json ./
+COPY qbtstats ./qbtstats
 COPY static ./static
 
 USER qbtstats

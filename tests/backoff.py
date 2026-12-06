@@ -15,7 +15,7 @@ from harness import ROOT, check, finish, tmpdir  # noqa: E402
 PORT = 18150
 os.environ["QBT_STATS_DIR"] = str(tmpdir("backoff"))
 sys.path.insert(0, str(ROOT))
-import qbt_stats as Q  # noqa: E402
+from qbtstats import collector as Q  # noqa: E402   (the Sampler and the settings it reads)
 
 state = {"up": False, "hits": []}
 

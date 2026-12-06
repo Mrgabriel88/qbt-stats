@@ -1,0 +1,257 @@
+"""The detail panels (a torrent, a country, an ISP) and the Live tab."""
+
+import ipaddress
+import re
+import sqlite3
+import time
+
+from .config import DATA_DIR
+from . import blocking, database, iplists, peerinfo, queries, view
+
+def _labelled(con, rows, dim):
+    names = {x["key"]: (x["name"], x["extra"]) for x in con.execute(
+        "SELECT key, name, extra FROM labels WHERE dim = ?", (dim,))}
+    return [{**dict(x), "name": names.get(x["key"], (x["key"], None))[0], "extra": names.get(x["key"], (0, None))[1]}
+            for x in rows]
+
+
+def torrent_detail(q, qbt):
+    h = q.get("hash", "")
+    con = database.db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    r = queries.Range(q, int(meta.get("since", time.time())))
+    t = con.execute("SELECT * FROM torrents WHERE hash = ?", (h,)).fetchone()
+    if not t:
+        con.close()
+        return None
+    out = {"torrent": dict(t), "detail_since": int(meta.get("detail_since", r.now)), "hourly": r.hourly,
+           "start": r.start, "end": r.end}
+    out["series"] = queries.bucketed(con, r, "SUM(up) up, SUM(down) down", "torrent_hour", " AND hash = ?", [h])
+    out["seed"] = con.execute("SELECT SUM(seed) FROM seed_day WHERE hash = ? AND day >= ? AND day <= ?",
+                              (h, r.d0, r.end)).fetchone()[0] or 0
+    for dim in database.TD_DIMS:
+        out[dim] = _labelled(con, con.execute(
+            "SELECT key, SUM(up) up, SUM(down) down FROM td_day WHERE hash = ? AND dim = ? AND day >= ? AND day <= ? "
+            "GROUP BY key ORDER BY SUM(up) + SUM(down) DESC LIMIT 15", (h, dim, r.d0, r.end)), dim)
+    con.close()
+    # live state straight from qBittorrent
+    try:
+        info = qbt.get("torrents/info", hashes=h)
+        out["live"] = info[0] if info else None
+        out["props"] = qbt.get("torrents/properties", hash=h)
+        out["trackers"] = [{"host": peerinfo.tracker_host(x["url"]), "url_is_pseudo": x["url"].startswith("**"),
+                            "status": x.get("status"), "msg": x.get("msg", ""), "seeds": x.get("num_seeds", -1),
+                            "leeches": x.get("num_leeches", -1), "peers": x.get("num_peers", -1)}
+                           for x in qbt.get("torrents/trackers", hash=h) if not x["url"].startswith("**")]
+        peers = qbt.get("sync/torrentPeers", hash=h).get("peers", {})
+        out["peers"] = [{"ip": p.get("ip"), "cc": (p.get("country_code") or "").lower(), "country": p.get("country"),
+                         "client": peerinfo.peer_client(p.get("client"), p.get("peer_id_client"))[0], "up_speed": p.get("up_speed", 0), "dl_speed": p.get("dl_speed", 0),
+                         "progress": p.get("progress", 0), "source": peerinfo.SOURCE_NAMES[peerinfo.peer_source(p.get("flags"))],
+                         **peerinfo.peer_kind(p.get("ip"))}
+                        for p in peers.values()]
+    except Exception as e:
+        out["live_error"] = str(e)
+    return out
+
+
+def dim_ranks(con, dim, key, h0, end):
+    """Where a country or provider stands among all of them in the period: {"up": [rank, of], "down": [...]}.
+    The rank is None when it got nothing that way."""
+    rows = con.execute("SELECT key, SUM(up), SUM(down) FROM dim_hour WHERE dim = ? AND hour >= ? AND hour <= ? "
+                       "GROUP BY key", (dim, h0, end)).fetchall()
+    out = {}
+    for i, f in ((1, "up"), (2, "down")):
+        vals = {r[0]: r[i] or 0 for r in rows if (r[i] or 0) > 0}
+        mine = vals.get(key)
+        out[f] = [1 + sum(1 for v in vals.values() if v > mine) if mine else None, len(vals)]
+    return out
+
+
+def country_detail(q):
+    cc = q.get("cc", "").lower()
+    con = database.db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    r = queries.Range(q, int(meta.get("since", time.time())))
+    name = con.execute("SELECT name FROM labels WHERE dim = 'country' AND key = ?", (cc,)).fetchone()
+    out = {"cc": cc, "name": name[0] if name else cc.upper(), "hourly": r.hourly, "start": r.start, "end": r.end,
+           "detail_since": int(meta.get("detail_since", r.now))}
+    x = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE dim = 'country' AND key = ? "
+                    "AND hour >= ? AND hour <= ?", (cc, r.h0, r.end)).fetchone()
+    out["totals"] = {k: x[k] or 0 for k in ("up", "down", "conns")}
+    out["all"] = dict(con.execute("SELECT SUM(up) up, SUM(down) down FROM dim_hour WHERE dim = 'country' "
+                                  "AND hour >= ? AND hour <= ?", (r.h0, r.end)).fetchone())
+    out["ranks"] = dim_ranks(con, "country", cc, r.h0, r.end)
+    out["blocked"] = con.execute("SELECT SUM(n) FROM blocked_hour WHERE cc = ? AND hour >= ? AND hour <= ?",
+                                 (cc, r.h0, r.end)).fetchone()[0] or 0
+    out["series"] = queries.bucketed(con, r, "SUM(up) up, SUM(down) down", "dim_hour", " AND dim = 'country' AND key = ?", [cc])
+    for dim in database.CD_DIMS:
+        out[dim] = _labelled(con, con.execute(
+            "SELECT key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE cc = ? AND dim = ? "
+            "AND day >= ? AND day <= ? GROUP BY key ORDER BY SUM(up) + SUM(down) + SUM(conns) DESC LIMIT 15",
+            (cc, dim, r.d0, r.end)), dim)
+    out["torrents"] = [dict(x) for x in con.execute(
+        "SELECT d.hash, t.name, SUM(d.up) up, SUM(d.down) down FROM td_day d JOIN torrents t USING(hash) "
+        "WHERE d.dim = 'country' AND d.key = ? AND d.day >= ? AND d.day <= ? GROUP BY d.hash "
+        "ORDER BY SUM(d.up) + SUM(d.down) DESC LIMIT 20", (cc, r.d0, r.end))]
+    con.close()
+    return out
+
+
+# A sentence about some well-known networks, matched on their registered name. Only facts that are well known.
+ISP_NOTES = [
+    (r"space exploration|starlink", "SpaceX's Starlink: internet by satellite."),
+    (r"datacamp|cdn77", "Runs the CDN77 network and rents out servers, which many VPN services use."),
+    (r"\bm247\b", "A hosting company whose servers many VPN services rent."),
+    (r"packethub", "Runs servers for NordVPN, among others."),
+    (r"proton", "Proton AG, the Swiss company behind Proton VPN."),
+    (r"31173 services|mullvad", "Mullvad VPN."),
+    (r"hetzner", "A German hosting company; many seedboxes run there."),
+    (r"\bovh", "A French hosting company; many seedboxes run there."),
+    (r"leaseweb", "A Dutch hosting company."),
+    (r"amazon", "Amazon Web Services: rented cloud servers."),
+    (r"google fiber", "Google's fiber internet for homes in the US."),
+    (r"comcast", "Comcast (Xfinity), the largest home internet provider in the US."),
+    (r"deutsche telekom", "Germany's largest internet provider."),
+    (r"swisscom", "Switzerland's largest telecom company."),
+    (r"\binit7\b", "A Swiss fiber provider, known for symmetric connections up to 25 Gbit/s."),
+    (r"korea telecom|\bkt corp", "KT, South Korea's largest telecom company."),
+    (r"philippine long distance|\bpldt\b", "PLDT, the Philippines' largest telecom company."),
+    (r"t-mobile|vodafone|telefonica|movistar", "Also a mobile network: some of these peers may be on phones or mobile hotspots."),
+    (r"seedhost|whatbox|ultra\.cc|feral hosting|seedbox", "A seedbox provider: servers rented to run torrent clients."),
+]
+ISP_SIZES = {}   # asn -> (IPv4 addresses, IPv6 ranges), from the ISP database; cleared when it's rebuilt
+
+
+def isp_size(asn):
+    asn_db = DATA_DIR / "asn.db"
+    if not asn_db.exists():
+        return None
+    key = (asn, asn_db.stat().st_mtime)
+    if key not in ISP_SIZES:
+        c = sqlite3.connect(asn_db)
+        v4 = v6 = 0
+        for start, end in c.execute("SELECT start, end FROM ranges WHERE asn = ?", (asn,)):
+            a, b = ipaddress.IPv6Address(start), ipaddress.IPv6Address(end)
+            if a.ipv4_mapped:
+                v4 += int(b) - int(a) + 1
+            else:
+                v6 += 1
+        c.close()
+        ISP_SIZES[key] = (v4, v6)
+    return ISP_SIZES[key]
+
+
+def isp_info(q):
+    """The facts behind a provider's ⓘ: who it is, how big, where its peers are, what you exchanged with it."""
+    asn = q.get("asn", "")
+    if not asn.isdigit():
+        return None
+    out = {"asn": asn}
+    x = None
+    if (DATA_DIR / "asn.db").exists():   # connecting would create an empty file when it's not downloaded yet
+        try:
+            a = sqlite3.connect(DATA_DIR / "asn.db")
+            x = a.execute("SELECT name, cc FROM names WHERE asn = ?", (int(asn),)).fetchone()
+            a.close()
+        except sqlite3.Error:
+            pass
+    con = database.db()
+    lab = con.execute("SELECT name, extra FROM labels WHERE dim = 'isp' AND key = ?", (asn,)).fetchone()
+    raw = x[0] if x else lab[0] if lab else "AS" + asn
+    out.update(name=raw, cc=(x[1] if x else "??").lower(), kind=lab[1] if lab else None,
+               kind_name=iplists.KIND_NAMES.get(lab[1] if lab else "?", "Unknown"))
+    out["country"] = peerinfo.COUNTRY_NAMES.get(out["cc"], "")
+    try:
+        size = isp_size(int(asn))
+    except sqlite3.Error:
+        size = None
+    out["ipv4"], out["ipv6_ranges"] = size if size else (None, None)
+    t = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns, MIN(hour) first FROM dim_hour "
+                    "WHERE dim = 'isp' AND key = ?", (asn,)).fetchone()
+    out["totals"] = {k: t[k] or 0 for k in ("up", "down", "conns")}
+    out["first_seen"] = t["first"]
+    ups = [r[0] or 0 for r in con.execute("SELECT SUM(up) FROM dim_hour WHERE dim = 'isp' GROUP BY key")]
+    mine = out["totals"]["up"]
+    out["rank"] = 1 + sum(1 for u in ups if u > mine) if mine else None
+    out["of"] = sum(1 for u in ups if u > 0)
+    out["peer_countries"] = [{"cc": r[0], "name": peerinfo.COUNTRY_NAMES.get(r[0], r[0].upper())} for r in con.execute(
+        "SELECT cc FROM cd_day WHERE dim = 'isp' AND key = ? AND cc != '??' GROUP BY cc "
+        "ORDER BY SUM(up) + SUM(down) + SUM(conns) DESC LIMIT 3", (asn,))]
+    out["torrents"] = con.execute("SELECT COUNT(DISTINCT hash) FROM td_day WHERE dim = 'isp' AND key = ?",
+                                  (asn,)).fetchone()[0]
+    con.close()
+    out["note"] = next((n for pat, n in ISP_NOTES if re.search(pat, raw, re.I)), None)
+    out["blocked"] = int(asn) in blocking.read_blocks()["asns"]
+    return out
+
+
+def isp_detail(q):
+    asn = q.get("asn", "")
+    con = database.db()
+    meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
+    r = queries.Range(q, int(meta.get("since", time.time())))
+    lab = con.execute("SELECT name, extra FROM labels WHERE dim = 'isp' AND key = ?", (asn,)).fetchone()
+    out = {"asn": asn, "name": lab[0] if lab else "Unknown", "kind": lab[1] if lab else None,
+           "kind_name": iplists.KIND_NAMES.get(lab[1] if lab else "?", "Unknown"), "hourly": r.hourly,
+           "start": r.start, "end": r.end, "detail_since": int(meta.get("detail_since", r.now))}
+    try:
+        if (DATA_DIR / "asn.db").exists():   # connecting would create an empty file
+            a = sqlite3.connect(DATA_DIR / "asn.db")
+            x = a.execute("SELECT name, cc FROM names WHERE asn = ?", (int(asn),)).fetchone()
+            a.close()
+            if x:
+                out["as_name"], out["as_cc"] = x
+    except (ValueError, sqlite3.Error):
+        pass
+    x = con.execute("SELECT SUM(up) up, SUM(down) down, SUM(conns) conns FROM dim_hour WHERE dim = 'isp' AND key = ? "
+                    "AND hour >= ? AND hour <= ?", (asn, r.h0, r.end)).fetchone()
+    out["totals"] = {k: x[k] or 0 for k in ("up", "down", "conns")}
+    out["all"] = dict(con.execute("SELECT SUM(up) up, SUM(down) down FROM dim_hour WHERE dim = 'isp' "
+                                  "AND hour >= ? AND hour <= ?", (r.h0, r.end)).fetchone())
+    out["ranks"] = dim_ranks(con, "isp", asn, r.h0, r.end)
+    out["series"] = queries.bucketed(con, r, "SUM(up) up, SUM(down) down", "dim_hour", " AND dim = 'isp' AND key = ?", [asn])
+    out["countries"] = _labelled(con, con.execute(
+        "SELECT cc key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE dim = 'isp' AND key = ? "
+        "AND day >= ? AND day <= ? GROUP BY cc ORDER BY SUM(up) + SUM(down) DESC LIMIT 10", (asn, r.d0, r.end)), "country")
+    out["torrents"] = [dict(x) for x in con.execute(
+        "SELECT d.hash, t.name, SUM(d.up) up, SUM(d.down) down FROM td_day d JOIN torrents t USING(hash) "
+        "WHERE d.dim = 'isp' AND d.key = ? AND d.day >= ? AND d.day <= ? GROUP BY d.hash "
+        "ORDER BY SUM(d.up) + SUM(d.down) DESC LIMIT 20", (asn, r.d0, r.end))]
+    con.close()
+    return out
+
+
+def live(qbt=None):
+    """What's happening right now: from qBittorrent itself. In All, every recording instance's, added up."""
+    if qbt is None:
+        ids = [i for i in view.view_ids() if view.client(i)]
+        if not ids:
+            raise ConnectionError("this instance isn't recording")
+        if len(ids) == 1:
+            return {**live(view.client(ids[0])), "inst": ids[0]}
+        parts, errors = [], {}
+        for iid in ids:
+            try:
+                parts.append((iid, live(view.client(iid))))
+            except Exception as e:
+                errors[iid] = str(e)
+        if not parts:
+            raise ConnectionError("; ".join(errors.values()))
+        out = {"now": time.time(), "instances": {iid: {"status": p["status"], "up": p["up"], "down": p["down"]}
+                                                 for iid, p in parts}, "errors": errors}
+        for k in ("up", "down", "up_limit", "down_limit", "dht", "peers"):
+            out[k] = sum(p[k] or 0 for _, p in parts)
+        states = [p["status"] for _, p in parts]
+        out["status"] = next((x for x in ("disconnected", "firewalled") if x in states), "connected")
+        out["torrents"] = [{**t, "inst": iid} for iid, p in parts for t in p["torrents"]]
+        return out
+    info = qbt.get("transfer/info")
+    act = qbt.get("torrents/info", filter="active")
+    return {"now": time.time(), "up": info.get("up_info_speed", 0), "down": info.get("dl_info_speed", 0),
+            "up_limit": info.get("up_rate_limit", 0), "down_limit": info.get("dl_rate_limit", 0),
+            "status": info.get("connection_status"), "dht": info.get("dht_nodes", 0),
+            "peers": sum(t.get("num_seeds", 0) + t.get("num_leechs", 0) for t in act),
+            "torrents": [{"hash": t["hash"], "name": t["name"], "up": t["upspeed"], "down": t["dlspeed"],
+                          "seeds": t.get("num_seeds", 0), "leeches": t.get("num_leechs", 0),
+                          "progress": t.get("progress", 0), "state": t.get("state"), "cat": t.get("category", ""),
+                          "ratio": t.get("ratio", 0)} for t in act]}
