@@ -28,7 +28,8 @@ def get(path, host=f"localhost:{PORT}"):
 def main():
     with tempfile.TemporaryDirectory() as d:
         env = {**os.environ, "QBT_STATS_DIR": d, "QBT_STATS_PORT": str(PORT), "QBT_STATS_NOTIFY": "0",
-               "QBT_URL": "http://127.0.0.1:9"}   # nothing listens there: qBittorrent "not running"
+               "QBT_URL": "http://127.0.0.1:9",   # nothing listens there: qBittorrent "not running"
+               "QBT_STATS_HOSTNAME": "testbox", "QBT_STATS_HOSTS": "qbt.example.home, nas"}
         out = subprocess.run([sys.executable, str(ROOT / "qbt_stats.py"), "--version"], capture_output=True, text=True)
         assert out.stdout.startswith("qbt-stats "), out
         proc = subprocess.Popen([sys.executable, str(ROOT / "qbt_stats.py")], env=env)
@@ -60,6 +61,12 @@ def main():
                 "update status": json.loads(get("/api/update/status")[1])["state"] == "idle",
                 "live without qBittorrent is 502": get("/api/live")[0] == 502,
                 "foreign host refused": get("/", host=f"evil.example:{PORT}")[0] == 403,
+                "own name with home endings": all(get("/", host=f"{h}:{PORT}")[0] == 200 for h in
+                                                  ("testbox", "testbox.local", "testbox.lan", "TestBox.home.arpa", "testbox.lan.")),
+                "names from QBT_STATS_HOSTS": all(get("/", host=f"{h}:{PORT}")[0] == 200 for h in ("qbt.example.home", "nas")),
+                "other names refused": all(get("/", host=f"{h}:{PORT}")[0] == 403 for h in
+                                           ("testbox.lan.evil.example", "other.lan", "testbox.com", "example.home")),
+                "own name on the wrong port refused": get("/", host="testbox.lan:9999")[0] == 403,
                 "database created": (Path(d) / "stats.db").exists(),
             }
             for k, v in checks.items():

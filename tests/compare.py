@@ -69,6 +69,8 @@ def diff(a, b, path=""):
             if d:
                 return d
         return None
+    if ".uptime" in path and isinstance(a, (int, float)) and abs(a - b) <= 2:
+        return None   # the current hour's seconds, counted a moment apart by the two copies
     if isinstance(a, float):
         return None if abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1) else f"{path}: {a} vs {b}"
     return None if a == b else f"{path}: {a!r} vs {b!r}"

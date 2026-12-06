@@ -52,10 +52,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.13"
+      - name: Waiting longer while qBittorrent is away
+        run: python tests/backoff.py
       - name: Several instances
         run: python tests/instances.py
+      - name: Ten instances
+        run: python tests/ten.py
       - name: Same answers as the last release
         run: python tests/compare.py
+      - name: Statistics from every release carry over, and back to the last one
+        run: python tests/upgrade.py
       - name: In-app update and betas
         run: python tests/update.py
 

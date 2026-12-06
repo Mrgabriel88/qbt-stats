@@ -103,12 +103,28 @@ def wait_for(fn, seconds=30, every=0.3):
         time.sleep(every)
 
 
-class App:
-    """qbt-stats (this checkout, or `code`) on a port, with its own data folder."""
+def stub_lists(data):
+    """Empty ISP and VPN lists, fresh, so a test run doesn't download them from the internet."""
+    data = Path(data)
+    if not (data / "asn.db").exists():
+        con = sqlite3.connect(data / "asn.db")
+        con.execute("CREATE TABLE ranges(start BLOB PRIMARY KEY, end BLOB, asn INTEGER) WITHOUT ROWID")
+        con.execute("CREATE TABLE names(asn INTEGER PRIMARY KEY, name TEXT, cc TEXT)")
+        con.commit()
+        con.close()
+    for n in ("vpn-ipv4.txt", "datacenter-ipv4.txt"):
+        if not (data / n).exists():
+            (data / n).write_text("")
 
-    def __init__(self, port, data=None, code=None, **env):
+
+class App:
+    """qbt-stats (this checkout, or `code`) on a port, with its own data folder. `ready`: the address that answers
+    once it runs (very old versions have no /api/version)."""
+
+    def __init__(self, port, data=None, code=None, ready="/api/version", **env):
         self.port, self.data = port, Path(data or tmpdir("data"))
         self.data.mkdir(parents=True, exist_ok=True)
+        stub_lists(self.data)
         e = {k: v for k, v in os.environ.items() if not k.startswith("QBT_")}
         e.update(QBT_STATS_DIR=str(self.data), QBT_STATS_PORT=str(port), QBT_STATS_NOTIFY="0", QBT_STATS_ALERTS="0",
                  QBT_STATS_LAN="0", QBT_STATS_UPDATE_CHECK="0", QBT_URL="http://127.0.0.1:9")
@@ -117,7 +133,7 @@ class App:
         self.proc = subprocess.Popen([sys.executable, str(code or ROOT / "qbt_stats.py")], env=e,
                                      stdout=open(self.log, "w"), stderr=subprocess.STDOUT)
         _procs.append(self.proc)
-        if not wait_for(lambda: self.call("/api/version")[0] == 200, 60):
+        if not wait_for(lambda: self.call(ready)[0] == 200, 60):
             print(self.log.read_text()[-2000:])
             raise SystemExit("qbt-stats didn't start")
 

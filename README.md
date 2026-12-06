@@ -61,6 +61,7 @@ Details for each option follow [below](#install).
 - **Peak speeds** are measured every 1.5 seconds and stored to the exact minute.
 - **Notifications** (optional): a weekly summary every Monday, a warning before the download disk fills up, and an alert when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.
 - **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything, unless you turn on *…and change these settings* in the settings: then other devices at home can change the settings and blocking too (`QBT_STATS_REMOTE_SETTINGS=1`). Pausing, limiting and removing torrents stays on that computer either way.
+- **Several qBittorrents** (beta, 0.6.0-beta.1), such as your computer and a seedbox: *＋ Add qBittorrent…* in the picker at the top. *All* adds them up, and each can be looked at on its own. Up to 10.
 - **Ratio goals** per category, with progress in the Library and a notification when torrents reach theirs.
 - **Your trackers**: ratio and buffer for the trackers you follow, private ones by default.
 - **Data cap**: set a monthly limit in the settings, and a card on the Overview shows what's used and where the month is heading, with warnings at 80% and 100%.
@@ -237,6 +238,8 @@ The installer checks the port first. If another program uses it, choose another 
 
 By default, phones, tablets and other computers on your home network can **read** the dashboard. They open it at `http://<computer-name>.local:8899` or `http://<computer-ip>:8899`.
 
+The computer's name also works without an ending and with the endings home routers use: `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (e.g. `http://mac-studio.lan:8899`). For any other name, such as one from a reverse proxy, add it under ⚙︎ → *Other names*, or with `QBT_STATS_HOSTS=qbt.example.home,nas`.
+
 They can't pause, limit or remove torrents, or change settings. Those controls are hidden and the server refuses them.
 
 To put it on a phone's home screen like an app: in Safari, tap Share → *Add to Home Screen*; in Chrome, ⋮ → *Add to Home screen*.
@@ -357,7 +360,7 @@ Then open http://localhost:8897. All torrents in it are freely shareable files, 
 
 Planned, roughly in this order. 👍 an issue to show it matters to you.
 
-- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)): an *All* view that adds them up, and each one on its own. Up to 10 at the same time, the most the database library Python uses can open together. Your existing statistics stay as they are. It will come as a beta first.
+- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)): an *All* view that adds them up, and each one on its own. Up to 10 at the same time, the most the database library Python uses can open together. Your existing statistics stay as they are. **In beta now** (0.6.0-beta.1): turn on *Get beta versions* in the settings to try it.
 - **Share limits**: set qBittorrent's ratio limit per torrent, or from your ratio goals per category ([#7](https://github.com/Mrgabriel88/qbt-stats/issues/7)).
 - **Notifications on your phone** through ntfy, Telegram or Discord: alerts, data cap warnings and the weekly summary when you're away from the computer.
 - **Search as a filter for the whole dashboard**: type part of a name, and the charts, totals, map and Hall of Fame show only the matching torrents, like choosing a category does today. Pick one torrent, and every tab follows it: its live speed and peers, its countries on the map, its providers and apps, its best days.
