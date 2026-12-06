@@ -2,7 +2,7 @@
 
 ## 0.6.0-beta.1
 
-A test version of 0.6.0, for those with *Get beta versions* on. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.1 works on the same data. The clearer release notes, the emoji trend arrows and the fix for long notes were finished before the beta and are stable; the rest is what the beta tests.
+A test version of 0.6.0, for those with *Get beta versions* on. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.1 works on the same data. The clearer release notes, the emoji trend arrows and the fix for long notes were finished before the beta and are stable; the rest is what the beta tests. Please tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
 
 ### New
 
