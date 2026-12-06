@@ -125,7 +125,8 @@ class App:
         self.port, self.data = port, Path(data or tmpdir("data"))
         self.data.mkdir(parents=True, exist_ok=True)
         stub_lists(self.data)
-        e = {k: v for k, v in os.environ.items() if not k.startswith("QBT_")}
+        # like on a user's computer: Python keeps compiled copies of the modules (a shell may turn that off)
+        e = {k: v for k, v in os.environ.items() if not k.startswith("QBT_") and k != "PYTHONDONTWRITEBYTECODE"}
         e.update(QBT_STATS_DIR=str(self.data), QBT_STATS_PORT=str(port), QBT_STATS_NOTIFY="0", QBT_STATS_ALERTS="0",
                  QBT_STATS_LAN="0", QBT_STATS_UPDATE_CHECK="0", QBT_URL="http://127.0.0.1:9")
         e.update({k: str(v) for k, v in env.items()})

@@ -327,9 +327,18 @@ def install_update(rel):
         tmp = (HERE / f).with_name((HERE / f).name + ".new")
         shutil.copy2(stage / f, tmp)
         os.replace(tmp, HERE / f)
+    drop_bytecode()
     shutil.rmtree(stage, ignore_errors=True)
     update_step("restarting", f"Starting qbt-stats {v} …")
     threading.Timer(0.5, lambda: (UPDATE_RESTART.set(), settings.RESTART.set(), runner.SERVER.shutdown())).start()
+
+
+def drop_bytecode():
+    """Delete Python's compiled copies of the program. Python reuses one when its file has the same size and the
+    same modification second as when it was compiled: a new version whose module differs only in its version number,
+    put in place within the same second, would otherwise start as the old one."""
+    for d in (HERE / "__pycache__", HERE / "qbtstats" / "__pycache__"):
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def hand_over():
@@ -359,6 +368,7 @@ def hand_over():
                 tmp = (HERE / f).with_name((HERE / f).name + ".old")
                 shutil.copy2(back / f, tmp)
                 os.replace(tmp, HERE / f)
+        drop_bytecode()
         result["error"] = f"qbt-stats {job['to']} didn't answer after the restart, so {job['from']} was put back."
         log("update:", result["error"])
     else:
