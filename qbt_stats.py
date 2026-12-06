@@ -338,8 +338,8 @@ def torrent_client(h):
     return client(ids[0])
 
 
-def combine_raw(lists):
-    """Speed samples of several instances -> one series: each instance's average per 3 seconds, added up. The
+def combine_raw(lists, slot=3):
+    """Speed samples of several instances -> one series: each instance's average per `slot` seconds, added up. The
     samples (1.5 s apart) aren't taken at the same moments and slip when a computer is busy, so a slot can miss an
     instance: it then counts with its value from the slot before (at most 6 s back), instead of as 0."""
     if len(lists) == 1:
@@ -347,13 +347,13 @@ def combine_raw(lists):
     slots = {}
     for k, raw in enumerate(lists):
         for t, u, d in raw:
-            a = slots.setdefault(t - t % 3, {}).setdefault(k, [0, 0, 0])
+            a = slots.setdefault(t - t % slot, {}).setdefault(k, [0, 0, 0])
             a[0] += 1; a[1] += u; a[2] += d
     out, last = [], {}   # instance -> (slot, up, down)
     for b, per in sorted(slots.items()):
         for k, a in per.items():
             last[k] = (b, a[1] / a[0], a[2] / a[0])
-        now = [v for v in last.values() if b - v[0] <= 6]
+        now = [v for v in last.values() if b - v[0] <= max(6, slot)]
         out.append((b, sum(v[1] for v in now), sum(v[2] for v in now)))
     return out
 
@@ -3497,14 +3497,21 @@ def speed_history(q):
             with sm.lock:
                 mine = per.setdefault(sm.inst["id"] if several else 0, {})
                 mine.update((x[0], x) for x in sm.recent if x[0] >= t0)
-        raw = combine_raw([sorted(d.values()) for d in per.values()]) if per else []
+        lists = [sorted(d.values()) for d in per.values()]
         if span <= 900:
+            raw = combine_raw(lists) if lists else []
             return {"now": now, "span": span, "step": SPEED_EVERY if len(view_ids()) == 1 else 3, "first": first,
                     "points": [{"t": t, "up": u, "down": d} for t, u, d in raw]}
+        # 10-second points: the average from each instance's own 10 seconds, added up (exact); the peak from
+        # the 3-second slots, as the short view shows them
         step, rows = 10, {}
-        for t, u, d in raw:
+        for t, u, d in (combine_raw(lists, step) if len(lists) > 1 else lists[0] if lists else []):
             a = rows.setdefault(t - t % step, [0, 0, 0, 0, 0])
-            a[0] += 1; a[1] += u; a[2] += d; a[3] = max(a[3], u); a[4] = max(a[4], d)
+            a[0] += 1; a[1] += u; a[2] += d
+        for t, u, d in (combine_raw(lists) if lists else []):
+            a = rows.get(t - t % step)
+            if a:
+                a[3] = max(a[3], u); a[4] = max(a[4], d)
         return {"now": now, "span": span, "step": step, "first": first, "points": [
             {"t": b, "up": a[1] / a[0], "down": a[2] / a[0], "up_max": a[3], "down_max": a[4]} for b, a in sorted(rows.items())]}
     step = next((s for s in SPEED_STEPS if span / s <= 400), SPEED_STEPS[-1])

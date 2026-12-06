@@ -123,7 +123,7 @@ sp = {i: app.get(f"/api/speed?span=3600&i={i}") for i in ("1", "2", "3", "all")}
 pts = {i: {p["t"]: p["up"] for p in sp[i]["points"]} for i in sp}
 both = sorted(set(pts["all"]).intersection(*(pts[i] for i in "123")))[1:-1]   # leave out the partly recorded ends
 bad = [(t, pts["all"][t], [pts[i][t] for i in "123"]) for t in both
-       if not close(pts["all"][t], sum(pts[i][t] for i in "123"), 0.05)]
+       if not close(pts["all"][t], sum(pts[i][t] for i in "123"), 0.01)]
 check("speed history: All = the instances added up, point by point", len(both) >= 1 and not bad, (len(both), bad[:3]))
 check("short speed history for All", len(app.get("/api/speed?span=300&i=all")["points"]) > 3)
 lv = app.get("/api/live?i=all")
