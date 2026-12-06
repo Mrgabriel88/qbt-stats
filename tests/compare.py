@@ -8,11 +8,12 @@ Fields that change by the second (the time now, qBittorrent's start, update stat
     python tests/compare.py            against the newest release tag
     python tests/compare.py v0.5.0     against another one
 """
+import io
 import json
 import re
-import shutil
 import subprocess
 import sys
+import tarfile
 import time
 from pathlib import Path
 
@@ -79,13 +80,11 @@ def diff(a, b, path=""):
 tag = sys.argv[1] if len(sys.argv) > 1 else last_release()
 print(f"comparing with {tag}", flush=True)
 base = tmpdir("compare")
-old_code = base / "old" / "qbt_stats.py"
+old_code = base / "old" / "qbt_stats.py"   # the release's own files, as at its tag (one file, or the qbtstats/ package)
 old_code.parent.mkdir()
-old_code.write_text(subprocess.run(["git", "-C", str(ROOT), "show", f"{tag}:qbt_stats.py"], capture_output=True,
-                                   text=True, check=True).stdout)
-for f in ("dashboard.html", "world.json"):
-    shutil.copy2(ROOT / f, old_code.parent / f)
-shutil.copytree(ROOT / "static", old_code.parent / "static")
+with tarfile.open(fileobj=io.BytesIO(subprocess.run(["git", "-C", str(ROOT), "archive", tag], capture_output=True,
+                                                    check=True).stdout)) as tar:
+    tar.extractall(old_code.parent)
 
 dirs = {}
 for n in ("old", "new", "all"):
@@ -95,8 +94,8 @@ for n in ("old", "new", "all"):
 # All: a second instance, removed, whose file has this version's tables and no rows
 (dirs["all"] / "instances.json").write_text(json.dumps({"instances": [
     {"id": 2, "name": "Empty", "url": "http://127.0.0.1:9", "active": False, "removed": int(time.time()), "added": 1}]}))
-subprocess.run([sys.executable, "-c", "import sqlite3, sys; sys.path.insert(0, sys.argv[1]); import qbt_stats as Q; "
-                "c = sqlite3.connect(sys.argv[2]); Q.migrate(c); c.commit()", str(ROOT), str(dirs["all"] / "stats-2.db")],
+subprocess.run([sys.executable, "-c", "import sqlite3, sys; sys.path.insert(0, sys.argv[1]); from qbtstats import database; "
+                "c = sqlite3.connect(sys.argv[2]); database.migrate(c); c.commit()", str(ROOT), str(dirs["all"] / "stats-2.db")],
                check=True, env={"QBT_STATS_DIR": str(base / "scratch"), "PATH": ""})
 
 slow = {"QBT_STATS_INTERVAL": "3600"}   # nothing new gets recorded while comparing

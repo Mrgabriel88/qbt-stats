@@ -10,7 +10,7 @@ class QbtStats < Formula
   depends_on "python@3.15"
 
   def install
-    libexec.install "qbt_stats.py", "dashboard.html", "world.json", "install.py", "static"
+    libexec.install "qbt_stats.py", "qbtstats", "dashboard.html", "world.json", "install.py", "static"
     python = formula_opt_bin("python@3.15")/"python3.15"
     (bin/"qbt-stats").write <<~SH
       #!/bin/bash

@@ -100,9 +100,9 @@ def main(out):
         f.unlink()
     import os
     os.environ["QBT_STATS_DIR"] = str(out)
-    import qbt_stats   # creates the tables exactly as the service does
+    from qbtstats import database, peerinfo   # creates the tables exactly as the service does
     con = sqlite3.connect(db)
-    qbt_stats.migrate(con)
+    database.migrate(con)
 
     now = int(time.time())
     hour_now = now - now % 3600
@@ -257,7 +257,7 @@ def main(out):
         rows.append(tuple(v.get(c) for c in cols))
     ins("torrents", rows)
 
-    names = qbt_stats.COUNTRY_NAMES
+    names = peerinfo.COUNTRY_NAMES
     labels = [("country", cc, names.get(cc, "Unknown"), None) for cc, _ in COUNTRIES]
     labels += [("isp", a, n, k) for a, n, k, _ in ISPS] + [("kind", k, n, None) for k, n in KIND_NAMES.items()]
     labels += [("source", k, SOURCE_NAMES[k], None) for k, _ in SOURCES] + [("client", k, k, None) for k, _ in CLIENTS]
@@ -265,7 +265,7 @@ def main(out):
     ins("labels", labels)
     for k, v in {"since": start, "uptime_since": start, "detail_since": start, "fame_since": start, "fast_since": start, "v3_since": start,
                  "samples_are_seconds": 1, "last_ok": now, "blocked_ts": now, "weekly_sent": time.strftime("%G-W%V")}.items():
-        qbt_stats.meta_set(con, k, v)
+        database.meta_set(con, k, v)
     con.commit()
     con.close()
     print(f"demo data for {len(TORRENTS)} torrents over {DAYS} days in {db}")

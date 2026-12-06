@@ -8,6 +8,7 @@ Old releases are taken from their git tags (CI checks out with fetch-depth: 0).
     python tests/update.py            all cases
     python tests/update.py on_install beta_to_beta    some of them
 """
+import ast
 import functools
 import hashlib
 import http.server
@@ -32,8 +33,6 @@ if os.name == "nt" or not shutil.which("ssh-keygen"):
 
 RP = 18130      # the pretend GitHub
 AP = 18131      # qbt-stats; each case gets the next port
-FILES = ["qbt_stats.py", "dashboard.html", "world.json", "static/icon.svg", "static/icon-192.png", "static/icon-512.png",
-         "static/apple-touch-icon.png", "static/favicon-64.png", "static/manifest.webmanifest"]
 
 # Which release is offered:
 # name: (code the installed copy runs, its version, betas on?, releases [(version, pre-release?)], what "latest" points
@@ -55,6 +54,11 @@ OFFERS = {
     # betas turned off on a beta: it stays until the full release, then gets it
     "beta_off_waits": ("HEAD", "0.6.0-beta.2", False, [("0.6.0-beta.2", True), ("0.5.1", False)], "0.5.1", None, False),
     "beta_off_final": ("HEAD", "0.6.0-beta.2", False, [("0.6.0", False), ("0.6.0-beta.2", True)], "0.6.0", "0.6.0", True),
+    # the releases people have installed today update to this version's layout (the code split into qbtstats/):
+    # the beta and the last full release, each with its own code from its tag
+    "beta1_to_this": ("v0.6.0-beta.1", "0.6.0-beta.1", True, [("0.6.0-beta.2", True), ("0.5.1", False)], "0.5.1",
+                      "0.6.0-beta.2", True),
+    "v051_to_this": ("v0.5.1", "0.5.1", False, [("0.6.0", False), ("0.6.0-beta.2", True)], "0.6.0", "0.6.0", True),
     # a "beta" not marked as a pre-release (or the other way round) is ignored
     "mismarked": ("HEAD", "0.5.1", True, [("0.6.0-beta.1", False), ("0.6.1", True), ("0.5.1", False)], "0.5.1", None, False),
 }
@@ -75,15 +79,41 @@ for k in ("testkey", "otherkey"):
 TESTKEY = (KEYS / "testkey.pub").read_text().strip()
 
 
-def source(ref):
-    if ref == "HEAD":
-        return (ROOT / "qbt_stats.py").read_text()
-    return subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:qbt_stats.py"], capture_output=True, text=True,
-                          check=True).stdout
+def program(ref):
+    """The program's files at `ref` (HEAD: this checkout), as install.py there lists them: {path: bytes}."""
+    def read(path):
+        if ref == "HEAD":
+            return (ROOT / path).read_bytes()
+        return subprocess.run(["git", "-C", str(ROOT), "show", f"{ref}:{path}"], capture_output=True, check=True).stdout
+    tree = ast.parse(read("install.py").decode())
+    files = next(ast.literal_eval(n.value) for n in tree.body if isinstance(n, ast.Assign)
+                 and any(getattr(t, "id", None) == "FILES" for t in n.targets))
+    return {f: read(f) for f in files}
 
 
-def patch(code, version):
-    """Point the code at the pretend GitHub and the throwaway key, and give it a version."""
+def patch(files, version, broken=None):
+    """Point the code at the pretend GitHub and the throwaway key, give it a version, and spoil it if asked
+    (badtest: crashes at once; badstart: starts, but not on a data folder that has statistics)."""
+    out = {}
+    for f, data in files.items():
+        if f.endswith(".py"):
+            code = patch_code(data.decode(), version)
+            if broken in ("badtest", "badstart") and re.search(r'^__version__ = ', code, re.M):
+                bad = 'raise SystemExit("boom")' if broken == "badtest" else (
+                    'import os as _o\nif _o.path.exists(_o.path.join(_o.environ.get("QBT_STATS_DIR", ""), "stats.db")): '
+                    'raise SystemExit("boom")')
+                code = re.sub(r'^(__version__ = .*)$', lambda m: m.group(1) + "\n" + bad, code, count=1, flags=re.M)
+            data = code.encode()
+        out[f] = data
+    return out
+
+
+def version_file(folder):
+    f = folder / "qbtstats" / "__init__.py"
+    return f if f.exists() else folder / "qbt_stats.py"
+
+
+def patch_code(code, version):
     code = re.sub(r'^RELEASES_API = ".*"$', f'RELEASES_API = "http://127.0.0.1:{RP}/latest.json"', code, count=1, flags=re.M)
     code = re.sub(r'^RELEASES_LIST_API = ".*"$', f'RELEASES_LIST_API = "http://127.0.0.1:{RP}/list.json"', code, count=1,
                   flags=re.M)
@@ -92,8 +122,8 @@ def patch(code, version):
     return re.sub(r'^__version__ = "[^"]*"', f'__version__ = "{version}"', code, count=1, flags=re.M)
 
 
-def publish(rel, v, pre, code, broken=None):
-    """A signed release of `code` as version v; `broken` spoils it in one of the SAFETY ways."""
+def publish(rel, v, pre, files, broken=None):
+    """A signed release of these files as version v; `broken` spoils it in one of the SAFETY ways."""
     d = rel / "dl" / f"v{v}"
     d.mkdir(parents=True)
     buf = io.BytesIO()
@@ -102,8 +132,8 @@ def publish(rel, v, pre, code, broken=None):
             ti = tarfile.TarInfo(f"qbt-stats-{v}/{name}")
             ti.size = len(data)
             tar.addfile(ti, io.BytesIO(data))
-        for f in FILES:
-            add(f, code.encode() if f == "qbt_stats.py" else (ROOT / f).read_bytes())
+        for f, data in files.items():
+            add(f, data)
         add("install.py", (ROOT / "install.py").read_bytes())
     tgz = buf.getvalue()
     (d / f"qbt-stats-{v}.tar.gz").write_bytes(tgz)
@@ -154,20 +184,13 @@ def run_case(name, port, ref, cur, beta, rels, latest, expect, do_install, broke
     app_dir, data, rel = base / "app", base / "data", base / "rel"
     for d in (app_dir, data, rel):
         d.mkdir()
-    for f in FILES:
+    for f, blob in patch(program(ref), cur).items():   # the installed copy
         (app_dir / f).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / f, app_dir / f)
-    (app_dir / "qbt_stats.py").write_text(patch(source(ref), cur))
+        (app_dir / f).write_bytes(blob)
 
     listing = []
-    for v, pre in rels:
-        code = patch((ROOT / "qbt_stats.py").read_text(), v)
-        if broken == "badtest":
-            code = code.replace(f'__version__ = "{v}"', f'__version__ = "{v}"\nraise SystemExit("boom")', 1)
-        if broken == "badstart":
-            code = code.replace(f'__version__ = "{v}"', f'__version__ = "{v}"\nimport os as _o\nif _o.path.exists('
-                                f'_o.path.join(_o.environ.get("QBT_STATS_DIR", ""), "stats.db")): raise SystemExit("boom")', 1)
-        listing.append(publish(rel, v, pre, code, broken))
+    for v, pre in rels:   # the releases: this checkout's code
+        listing.append(publish(rel, v, pre, patch(program("HEAD"), v, broken), broken))
     (rel / "list.json").write_text(json.dumps(listing))
     (rel / "latest.json").write_text(json.dumps(next(r for r in listing if r["tag_name"] == f"v{latest}")))
 
@@ -199,11 +222,14 @@ def run_case(name, port, ref, cur, beta, rels, latest, expect, do_install, broke
         installed = bool((s.get("last") or {}).get("ok")) and now == expect
         if broken is None:
             check(f"{label}: Update now installs {expect}", installed, (now, s.get("message"), s.get("last")))
+            if installed:
+                check(f"{label}:   ... every file of the new version is in place", all(
+                    (app_dir / f).read_bytes() == blob for f, blob in patch(program("HEAD"), expect).items()))
         else:
             check(f"{label}: Update now refuses it and keeps {cur}", not installed and now == cur,
                   (now, s.get("state"), s.get("message")))
-            check(f"{label}:   ... the installed file is untouched", f'__version__ = "{cur}"' in
-                  (app_dir / "qbt_stats.py").read_text())
+            check(f"{label}:   ... the installed files are untouched", f'__version__ = "{cur}"' in
+                  version_file(app_dir).read_text())
     except Exception as e:
         check(f"{name}: ran", False, repr(e))
     finally:

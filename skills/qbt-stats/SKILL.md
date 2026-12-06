@@ -6,7 +6,7 @@ description: Install, update, uninstall or troubleshoot qbt-stats, the qBittorre
 # qbt-stats
 
 qbt-stats records qBittorrent's traffic into SQLite and serves a dashboard at http://localhost:8899.
-The program files (`qbt_stats.py`, `dashboard.html`, `world.json`, `install.py`, `Dockerfile`,
+The program files (`qbt_stats.py`, the `qbtstats/` folder, `dashboard.html`, `world.json`, `install.py`, `Dockerfile`,
 `docker-compose.yml`, `README.md`) are in this plugin's root folder: two folders above this skill's
 base directory. Call that folder ROOT below. Read `ROOT/README.md` when you need details.
 
@@ -67,7 +67,7 @@ When the user asks to update qbt-stats, or whether there's a new version:
    - **Docker:** in the folder with the user's `docker-compose.yml`: `docker compose pull && docker compose up -d`
      (or `docker compose up -d --build` if it builds from a clone: run `git pull` there first).
    - **A git clone:** `git pull` in it, then `python3 install.py` there.
-   - **Otherwise:** read `__version__` in `ROOT/qbt_stats.py`. If it's the newest version, run
+   - **Otherwise:** read `__version__` in `ROOT/qbtstats/__init__.py` (in `ROOT/qbt_stats.py` before 0.6). If it's the newest version, run
      `python3 "ROOT/install.py"` (step 2 above). If it's older, this plugin's files are out of date: tell the user
      which version you'll download, from where, and ask before downloading. Then put the release's
      `qbt-stats-<version>.tar.gz` (Windows: the `.zip`) from
