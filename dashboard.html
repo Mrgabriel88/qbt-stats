@@ -2888,14 +2888,22 @@ function lineChart(el, series, lines, o) {
   const W = el.clientWidth || 900, tm = o.time;
   const vals = series.flatMap(s => lines.map(l => s[l.k] || 0));
   let lo = 0, hi = Math.max(1, ...vals);
-  if (o.minZero === false) { lo = Math.min(...vals); const pad = (hi - lo) * 0.2 || hi * 0.01; lo = Math.max(0, lo - pad); hi += pad; }
+  if (o.minZero === false) {
+    lo = Math.min(...vals); const pad = (hi - lo) * 0.2 || hi * 0.01; lo = Math.max(0, lo - pad); hi += pad;
+    // a nearly flat line (free disk space that hardly changes): at least ±1% around it, so the axis shows distinct
+    // values instead of "967 GB" on every line, and a change of a few MB doesn't look like a cliff
+    if (hi - lo < hi * 0.02) { const mid = (hi + lo) / 2, half = Math.max(hi * 0.01, 1); lo = Math.max(0, mid - half); hi = mid + half; }
+  }
   const step = niceStep(hi - lo, o.fmt), base = Math.floor(lo / step) * step, top = Math.ceil(hi / step) * step;
   const xt = t => L + (t - tm.t0) / (tm.t1 - tm.t0 || 1) * (W - L - R);
   const slot = (W - L - R) / n, bars = o.bars && !tm;
   const x = tm ? i => xt(series[i].t) : bars ? i => L + (i + 0.5) * slot : i => L + (n <= 1 ? (W - L - R) / 2 : i * (W - L - R) / (n - 1));
   const y = v => T + (H - T - Bm) * (1 - (v - base) / (top - base || 1));
   let g = "";
-  for (let k = 0; base + k * step <= top * 1.0001 && k < 12; k++) { const v = base + k * step;
+  // exactly the lines from base to top: a slack relative to `top` (as before) let lines far from zero spill above
+  // the chart, over the card's title
+  const lines_ = Math.min(12, Math.round((top - base) / step));
+  for (let k = 0; k <= lines_; k++) { const v = base + k * step;
     g += `<line x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)"/><text x="${L - 8}" y="${y(v) + 4}" text-anchor="end" font-size="11" fill="var(--text-secondary)">${o.fmt(v)}</text>`; }
   const tick = (px, txt) => g += `<text x="${px}" y="${H - 6}" text-anchor="middle" font-size="11" fill="var(--text-secondary)">${txt}</text>`;
   if (tm) {   // ticks at round local times: every 5 minutes, 6 hours, midnight, ...
