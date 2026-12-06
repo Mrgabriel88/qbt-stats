@@ -45,6 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-latest, macos-latest]
     runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
         with:
@@ -57,12 +58,15 @@ jobs:
       - name: Several instances
         run: python tests/instances.py
       - name: Ten instances
+        if: runner.os == 'Linux'   # eleven programs at once: over 5 minutes on macOS runners, 1 on Linux
         run: python tests/ten.py
       - name: Same answers as the last release
         run: python tests/compare.py
       - name: Statistics from every release carry over, and back to the last one
+        if: runner.os == 'Linux'   # starts qbt-stats dozens of times; each start takes ~35 s on macOS runners
         run: python tests/upgrade.py
       - name: In-app update and betas
+        if: runner.os == 'Linux'   # starts qbt-stats dozens of times; each start takes ~35 s on macOS runners
         run: python tests/update.py
 
   oldest-python:
