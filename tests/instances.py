@@ -119,9 +119,12 @@ for dim in ("country", "isp"):
     bad = [k for k in list(a)[:8] if not close(a[k], sum(p.get(k, 0) for p in parts))]
     check(f"{dim}: All = the instances added up", not bad, bad)
 sp = {i: app.get(f"/api/speed?span=3600&i={i}") for i in ("1", "2", "3", "all")}
-avg = lambda r: sum(p["up"] for p in r["points"]) / max(1, len(r["points"]))
-check("speed history: All ≈ the instances added up", close(avg(sp["all"]), sum(avg(sp[i]) for i in "123"), 0.3),
-      (avg(sp["all"]), [avg(sp[i]) for i in "123"]))
+# point by point, where all three recorded (they start at different times): All = the three added up
+pts = {i: {p["t"]: p["up"] for p in sp[i]["points"]} for i in sp}
+both = sorted(set(pts["all"]).intersection(*(pts[i] for i in "123")))[1:-1]   # leave out the partly recorded ends
+bad = [(t, pts["all"][t], [pts[i][t] for i in "123"]) for t in both
+       if not close(pts["all"][t], sum(pts[i][t] for i in "123"), 0.05)]
+check("speed history: All = the instances added up, point by point", len(both) >= 1 and not bad, (len(both), bad[:3]))
 check("short speed history for All", len(app.get("/api/speed?span=300&i=all")["points"]) > 3)
 lv = app.get("/api/live?i=all")
 check("live for All: every instance's torrents, tagged", {t["inst"] for t in lv["torrents"]} == {1, 2, 3})

@@ -265,9 +265,6 @@ def view_db(sel):
             parts.update({a: f"MAX({a})" for a in mx})
             sel_ = ", ".join(f"{parts.get(x, 'MAX(' + x + ')')} AS {x}" for x in want)
             sql = f"SELECT {sel_} FROM {u} GROUP BY {key}"
-        elif t == "speed_raw":   # 1.5-second samples, not at the same moments: each instance's average per 3 s
-            sql = (f"SELECT b AS t, SUM(u) AS up, SUM(d) AS dl FROM (SELECT inst, t - t % 3 AS b, AVG(up) AS u, "
-                   f"AVG(dl) AS d FROM {u} GROUP BY inst, b) GROUP BY b")
         elif t == "uptime_hour":   # instance-hours: each instance's time counts
             sql = ("SELECT hour, " + ", ".join(f"SUM({x}) AS {x}" for x in want if x != "hour") + f" FROM {u} GROUP BY hour")
         elif t == "disk_hour":
@@ -342,7 +339,9 @@ def torrent_client(h):
 
 
 def combine_raw(lists):
-    """Speed samples of several instances -> one series: each instance's average per 3 seconds, added up."""
+    """Speed samples of several instances -> one series: each instance's average per 3 seconds, added up. The
+    samples (1.5 s apart) aren't taken at the same moments and slip when a computer is busy, so a slot can miss an
+    instance: it then counts with its value from the slot before (at most 6 s back), instead of as 0."""
     if len(lists) == 1:
         return lists[0]
     slots = {}
@@ -350,8 +349,13 @@ def combine_raw(lists):
         for t, u, d in raw:
             a = slots.setdefault(t - t % 3, {}).setdefault(k, [0, 0, 0])
             a[0] += 1; a[1] += u; a[2] += d
-    return [(b, sum(a[1] / a[0] for a in per.values()), sum(a[2] / a[0] for a in per.values()))
-            for b, per in sorted(slots.items())]
+    out, last = [], {}   # instance -> (slot, up, down)
+    for b, per in sorted(slots.items()):
+        for k, a in per.items():
+            last[k] = (b, a[1] / a[0], a[2] / a[0])
+        now = [v for v in last.values() if b - v[0] <= 6]
+        out.append((b, sum(v[1] for v in now), sum(v[2] for v in now)))
+    return out
 
 
 def combine_minutes(dicts):
@@ -3482,14 +3486,16 @@ def speed_history(q):
     first = speed_first()
     if span <= RAW_KEEP:
         con = db()
-        raw = [tuple(r) for r in con.execute("SELECT t, up, dl FROM speed_raw WHERE t >= ? ORDER BY t", (t0,))]
+        several = len(view_ids()) > 1
+        per = {}   # instance -> its samples, from the database and not yet written
+        for r in con.execute(f"SELECT t, up, dl{', inst' if several else ', 0'} FROM speed_raw WHERE t >= ? "
+                             "ORDER BY t", (t0,)):
+            per.setdefault(r[3], []).append((r[0], r[1], r[2]))
         con.close()
-        pending = []
         for sm in view_samplers():
             with sm.lock:
-                pending.append([x for x in sm.recent if x[0] >= t0])
-        if pending:
-            raw += combine_raw(pending)
+                per.setdefault(sm.inst["id"] if several else 0, []).extend(x for x in sm.recent if x[0] >= t0)
+        raw = combine_raw(list(per.values())) if per else []
         if span <= 900:
             return {"now": now, "span": span, "step": SPEED_EVERY if len(view_ids()) == 1 else 3, "first": first,
                     "points": [{"t": t, "up": u, "down": d} for t, u, d in raw]}
