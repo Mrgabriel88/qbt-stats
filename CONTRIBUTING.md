@@ -24,6 +24,7 @@ Small, focused pull requests are easiest to review. For bigger ideas, open an is
 | `world.json` | the map, made by `scripts/build_world.py` |
 | `static/` | the app icon (`icon.svg`, PNGs made from `icon-full.svg`) and the web-app manifest |
 | `tests/smoke.py` | starts the service without qBittorrent and checks it answers |
+| `tests/instances.py`, `tests/ten.py`, `tests/compare.py`, `tests/upgrade.py`, `tests/update.py`, `tests/backoff.py` | end to end: several instances, ten at once, same answers as the last release, statistics from every release carry over (and back), the in-app update and betas, fewer checks while qBittorrent is away (`tests/harness.py` holds the shared parts) |
 | `scripts/demo_data.py`, `scripts/fake_qbittorrent.py` | made-up data and a pretend qBittorrent, for trying things and for screenshots |
 | `packaging/qbt-stats.rb` | Homebrew formula template |
 | `.github/workflows/` | CI (`ci.yml`) and releases (`release.yml`) |
@@ -52,11 +53,19 @@ Open http://localhost:8897. To use your real qBittorrent instead, leave out `QBT
 
 `dashboard.html` is read on every page load, so a browser reload shows your changes. Changes to `qbt_stats.py` need a restart.
 
-Tests:
+Tests (CI runs them all on every pull request):
 
 ```bash
-python tests/smoke.py
+python tests/smoke.py        # a few seconds
+python tests/instances.py    # about a minute: several pretend qBittorrents, logins, recording, All, actions
+python tests/ten.py          # about a minute: ten instances at once, and an eleventh refused
+python tests/compare.py      # one instance answers exactly like the last release (needs the git tags)
+python tests/upgrade.py      # about a minute: every release's statistics carry over, and going back works (git tags)
+python tests/update.py       # in-app update and betas against a pretend GitHub (macOS and Linux, needs ssh-keygen)
+python tests/backoff.py      # half a minute: the speed check waits longer while qBittorrent doesn't answer
 ```
+
+They use test ports from 18120 up and temporary folders, never your installed copy or your qBittorrent.
 
 ## Testing on Windows
 

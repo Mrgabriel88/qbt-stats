@@ -2,7 +2,17 @@
 (see demo_data.py) with made-up live speeds. Nothing is downloaded or uploaded.
 
     python3 scripts/fake_qbittorrent.py /tmp/qbt-demo      (listens on http://127.0.0.1:18080)
+
+For testing several instances and seedbox logins, environment variables change how it answers:
+    FAKE_QBT_PORT=18081        another port
+    FAKE_QBT_PREFIX=/qbittorrent   the Web UI under a path, as behind a seedbox's reverse proxy
+    FAKE_QBT_USER / FAKE_QBT_PASS  require a login (a session cookie); after 5 failed logins it bans, like qBittorrent
+    FAKE_QBT_KEY=...           require this API key (Authorization: Bearer)
+    FAKE_QBT_BASIC=user:pass   require a login in front of the Web UI (HTTP basic auth), as some seedboxes do
+    FAKE_QBT_TAG=Seedbox       put this before every torrent name (and hash), to tell instances apart
 """
+import base64
+import os
 import json
 import random
 import sqlite3
@@ -12,6 +22,12 @@ import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 DB = sys.argv[1] + "/stats.db" if len(sys.argv) > 1 else "demo-data/stats.db"
+E = os.environ.get
+PORT, PREFIX = int(E("FAKE_QBT_PORT", "18080")), E("FAKE_QBT_PREFIX", "").rstrip("/")
+USER, PASS, KEY, BASIC = E("FAKE_QBT_USER"), E("FAKE_QBT_PASS", ""), E("FAKE_QBT_KEY"), E("FAKE_QBT_BASIC")
+SESSIONS, FAILED = set(), {"n": 0}
+TAG = E("FAKE_QBT_TAG", "")
+LOGINS = {"ok": 0, "failed": 0}   # counted for tests: GET /fake/logins
 START = time.time()
 # preferences the dashboard may change (IP filter, banned IPs); kept in memory only
 PREFS = {"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
@@ -30,6 +46,9 @@ def torrents():
     con = sqlite3.connect(DB)
     con.row_factory = sqlite3.Row
     rows = [dict(r) for r in con.execute("SELECT * FROM torrents ORDER BY uploaded DESC")]
+    if TAG:
+        for r in rows:
+            r["name"], r["hash"] = f"{TAG} {r['name']}", (TAG.encode().hex() + r["hash"])[:40]
     con.close()
     out = []
     t = time.time()
@@ -58,9 +77,47 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def deny(self, code, text=""):
+        self.send_response(code)
+        if code == 401 and BASIC:
+            self.send_header("WWW-Authenticate", 'Basic realm="seedbox"')
+        self.end_headers()
+        self.wfile.write(text.encode())
+
     def do_GET(self):
         u = urllib.parse.urlparse(self.path)
+        if u.path == "/fake/logins":
+            return self.reply(LOGINS)
+        if PREFIX:
+            if not u.path.startswith(PREFIX + "/"):
+                return self.deny(404, "Not Found")
+            u = u._replace(path=u.path[len(PREFIX):])
+        auth = self.headers.get("Authorization", "")
+        if BASIC and auth != "Basic " + base64.b64encode(BASIC.encode()).decode():
+            return self.deny(401, "Unauthorized")
         p = u.path.removeprefix("/api/v2/")
+        if p == "auth/login":
+            if FAILED["n"] >= 5:
+                return self.deny(403, "Your IP address has been banned after too many failed authentication attempts.")
+            n = int(self.headers.get("Content-Length") or 0)
+            form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
+            if USER and form.get("username") == USER and form.get("password") == PASS:
+                sid = f"{random.getrandbits(64):x}"
+                SESSIONS.add(sid)
+                LOGINS["ok"] += 1
+                self.send_response(200)
+                self.send_header("Set-Cookie", f"SID={sid}; HttpOnly; path=/")
+                self.end_headers()
+                return self.wfile.write(b"Ok.")
+            FAILED["n"] += 1
+            LOGINS["failed"] += 1
+            return self.reply("Fails.")
+        if KEY and auth != f"Bearer {KEY}":
+            return self.deny(401, "Unauthorized")
+        if USER and not KEY:
+            sid = next((c.split("=", 1)[1] for c in self.headers.get("Cookie", "").split("; ") if c.startswith("SID=")), None)
+            if sid not in SESSIONS:
+                return self.deny(403, "Forbidden")
         q = dict(urllib.parse.parse_qsl(u.query))
         ts = torrents()
         if p == "app/version":
@@ -116,4 +173,4 @@ class H(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-ThreadingHTTPServer(("127.0.0.1", 18080), H).serve_forever()
+ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()

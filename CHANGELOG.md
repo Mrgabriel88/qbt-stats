@@ -1,12 +1,26 @@
 # Changelog
 
-## Unreleased
+## 0.6.0-beta.1
 
-Goes out with the first beta of 0.6.0. The changes below are finished and stable, not part of what the beta tests.
+A test version of 0.6.0, for those with *Get beta versions* on. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.1 works on the same data. The clearer release notes, the emoji trend arrows and the fix for long notes were finished before the beta and are stable; the rest is what the beta tests. Please tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
+
+### New
+
+- **Several qBittorrents in one dashboard** (beta), such as your computer and a seedbox or a NAS: choose *＋ Add qBittorrent…* in the picker at the top. ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6))
+  - *All* adds them up: totals, charts, the map, peers, the Library and the Hall of Fame. Each one can also be looked at on its own.
+  - Each records into its own file next to `stats.db`, which stays as it is. Up to 10 at the same time.
+  - Logins: none, user name and password, or an API key, also behind a reverse proxy with a path and its own password. A wrong password is tried only once, so qBittorrent doesn't ban you.
+  - Rename an instance right in the header, and give it a colour. Removing one keeps its statistics in *All*; deleting them asks for its name first, and moves the file to `deleted/` instead of erasing it.
+  - A seedbox's free disk space comes from qBittorrent itself.
+- **Your router's names work**: other devices can open the dashboard by the computer's name without an ending, or with `.lan`, `.home`, `.home.arpa`, `.internal` or `.localdomain`, not only `.local`. Other names, such as a reverse proxy's, can be added in the settings (*Other names*, or `QBT_STATS_HOSTS`).
 
 ### Changed
 
+- **Fewer requests while qBittorrent is away**: the speed check, normally every 1.5 seconds, waits longer each time qBittorrent doesn't answer (5, 10, 30, then 60 seconds), and is back to normal as soon as it answers.
+- **A copy of the statistics before a new version**: the first time a new version series starts (0.6, 0.7 …), `stats.db` is copied to the `update` folder first, also when updating with git, Docker or Homebrew.
+- **README**: troubleshooting, what's stored and for how long, and settings for slow hardware.
 - **Easier to read release notes** in *Settings → Updates*: what's new comes as **New**, **Changed** and **Fixed** lists, one line per change, and a click opens its details. Long lists show the first 5 with *Show more*. The release date and install steps are left out (the settings show both already), and formatting such as bold text, keys and links displays properly.
+- **Trend arrows in emoji mode**: the comparisons with the period before (the totals, the average and peak upload speed, blocked connections) show ↗️ and ↘️ instead of ▲ and ▼, and ➡️ for no change. They show the direction only: more isn't always better.
 
 ### Fixed
 

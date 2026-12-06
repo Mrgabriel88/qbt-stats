@@ -61,6 +61,7 @@ Details for each option follow [below](#install).
 - **Peak speeds** are measured every 1.5 seconds and stored to the exact minute.
 - **Notifications** (optional): a weekly summary every Monday, a warning before the download disk fills up, and an alert when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.
 - **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything, unless you turn on *…and change these settings* in the settings: then other devices at home can change the settings and blocking too (`QBT_STATS_REMOTE_SETTINGS=1`). Pausing, limiting and removing torrents stays on that computer either way.
+- **Several qBittorrents** (beta, 0.6.0-beta.1), such as your computer and a seedbox: *＋ Add qBittorrent…* in the picker at the top. *All* adds them up, and each can be looked at on its own. Up to 10.
 - **Ratio goals** per category, with progress in the Library and a notification when torrents reach theirs.
 - **Your trackers**: ratio and buffer for the trackers you follow, private ones by default.
 - **Data cap**: set a monthly limit in the settings, and a card on the Overview shows what's used and where the month is heading, with warnings at 80% and 100%.
@@ -237,6 +238,8 @@ The installer checks the port first. If another program uses it, choose another 
 
 By default, phones, tablets and other computers on your home network can **read** the dashboard. They open it at `http://<computer-name>.local:8899` or `http://<computer-ip>:8899`.
 
+The computer's name also works without an ending and with the endings home routers use: `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (e.g. `http://mac-studio.lan:8899`). For any other name, such as one from a reverse proxy, add it under ⚙︎ → *Other names*, or with `QBT_STATS_HOSTS=qbt.example.home,nas`.
+
 They can't pause, limit or remove torrents, or change settings. Those controls are hidden and the server refuses them.
 
 To put it on a phone's home screen like an app: in Safari, tap Share → *Add to Home Screen*; in Chrome, ⋮ → *Add to Home screen*.
@@ -276,6 +279,60 @@ Good to know:
 - Nothing else is downloaded, and there is no telemetry.
 - All statistics are kept in one SQLite file, `stats.db`, in the data folder.
 
+## What's stored, and for how long
+
+Everything is in the data folder (see the table under [From source](#from-source); `/data` in Docker):
+
+| File | What's in it |
+|---|---|
+| `stats.db` | all statistics, in one SQLite file: usually a few MB, a few tens of MB after years with many torrents |
+| `stats-2.db`, `stats-3.db`, … and `instances.json` | with several qBittorrents: each added one's statistics, and their addresses and logins (readable only by you) |
+| `deleted/` | the statistics of qBittorrents you deleted, kept here until you remove the folder yourself |
+| `settings.json` | your settings and the qBittorrent login, readable only by you |
+| `asn.db`, `vpn-ipv4.txt`, `datacenter-ipv4.txt` | the offline ISP and VPN lists, refreshed weekly |
+| `update/` | the previous version, kept by *Update now* so it can go back if the new one doesn't start |
+
+How long each kind of data is kept:
+
+| | Kept |
+|---|---|
+| Upload and download per torrent, country, ISP, client and tracker (per hour and per day) | forever |
+| Average and peak speed per hour, peers, uptime, disk space | forever |
+| Speed per minute (the zoomed-in speed chart) | 35 days |
+| Every speed sample, 1.5 seconds apart (the Live chart's last hour) | 1 hour |
+| Torrents you've removed from qBittorrent | their traffic forever; the torrent itself leaves the list after an hour |
+
+Nothing is ever sent anywhere (see [Privacy](#privacy)).
+
+**Backups:** ⚙︎ → *Download a backup* saves a consistent copy of `stats.db`, also while qbt-stats is running. To restore it, stop qbt-stats, put the file in the data folder as `stats.db`, and start it again. Copying `stats.db` itself while qbt-stats runs can give a broken copy.
+
+## Slow hardware (Raspberry Pi, NAS)
+
+qbt-stats asks qBittorrent for three things, at these intervals:
+
+| Setting | Default | What it does |
+|---|---|---|
+| `QBT_STATS_SPEED_EVERY` | `1.5` s | the current speed: one tiny request, for the Live chart |
+| `QBT_STATS_PEERS_EVERY` | `10` s | the connected peers: only what changed since the last time |
+| `QBT_STATS_INTERVAL` | `30` s | the torrent list and traffic per torrent |
+
+On a small machine with thousands of torrents, raising them takes load off both qBittorrent and qbt-stats, for example `QBT_STATS_SPEED_EVERY=5`, `QBT_STATS_PEERS_EVERY=30` and `QBT_STATS_INTERVAL=60`. The totals stay exact: traffic is counted from qBittorrent's own counters, so a longer interval only makes the charts less fine-grained.
+
+Set them as environment variables (`-e` in Docker), or add them to `settings.json` in the data folder, e.g. `"QBT_STATS_INTERVAL": 60`, and restart qbt-stats.
+
+## Troubleshooting
+
+| What you see | What to do |
+|---|---|
+| The dashboard is empty, or shows only a few minutes | That's normal on the first day: statistics build up while qBittorrent runs. Reload the page after an hour or so. |
+| *qBittorrent rejected the user name or password* (HTTP 401/403) | Check the user name and password, or the API key, in ⚙︎ → Settings. qbt-stats tries a wrong password only once and then waits for you to change it, so it doesn't get you banned. |
+| *qBittorrent has blocked this computer for a while* | After too many wrong passwords qBittorrent bans the address for a while (*Options → Web UI → Ban client after consecutive failures*). Wait for the ban to end, or restart qBittorrent, then enter the right login. |
+| *Can't reach qBittorrent* | Check that the Web UI is on (*Options → Web UI*) and that `QBT_URL` has the right address and port. Open that address in a browser on the same machine. |
+| In Docker, qBittorrent can't be reached | Inside a container, `localhost` is the container itself. Use `http://host.docker.internal:8080` with `--add-host host.docker.internal:host-gateway` (as in the example above), the Compose service name, or run qbt-stats with `--network host` and `http://localhost:8080`. |
+| In Docker, the login fails although it's right | qBittorrent sees the container as another computer, so *Bypass authentication for clients on localhost* doesn't apply. Use an API key, a user name and password, or add the Docker network to the whitelisted subnets. |
+| Another device can't open the dashboard | See [Opening it from other devices](#opening-it-from-other-devices): the firewall, or *Other devices at home may open it* in the settings. |
+| Something else | Look at the log: `~/Library/Logs/qbt-stats.log` on macOS, `journalctl --user -u qbt-stats` on Linux, `qbt-stats.log` in the data folder on Windows, `docker logs qbt-stats` in Docker. Then [open an issue](https://github.com/Mrgabriel88/qbt-stats/issues) with the lines around the error (they contain no passwords). |
+
 ## Platform status
 
 The project was developed and is used daily on **macOS**.
@@ -303,7 +360,7 @@ Then open http://localhost:8897. All torrents in it are freely shareable files, 
 
 Planned, roughly in this order. 👍 an issue to show it matters to you.
 
-- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)): an *All* view that adds them up, and each one on its own. Up to 10 at the same time, the most the database library Python uses can open together. Your existing statistics stay as they are. It will come as a beta first.
+- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)): an *All* view that adds them up, and each one on its own. Up to 10 at the same time, the most the database library Python uses can open together. Your existing statistics stay as they are. **In beta now** (0.6.0-beta.1): turn on *Get beta versions* in the settings to try it, and tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
 - **Share limits**: set qBittorrent's ratio limit per torrent, or from your ratio goals per category ([#7](https://github.com/Mrgabriel88/qbt-stats/issues/7)).
 - **Notifications on your phone** through ntfy, Telegram or Discord: alerts, data cap warnings and the weekly summary when you're away from the computer.
 - **Search as a filter for the whole dashboard**: type part of a name, and the charts, totals, map and Hall of Fame show only the matching torrents, like choosing a category does today. Pick one torrent, and every tab follows it: its live speed and peers, its countries on the map, its providers and apps, its best days.

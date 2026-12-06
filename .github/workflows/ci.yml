@@ -1,5 +1,5 @@
-# Checks every push: the service starts and answers on Linux, macOS and Windows, the Windows
-# installer works end to end, and the Docker image builds.
+# Checks every push: the service starts and answers on Linux, macOS and Windows, the end-to-end tests pass,
+# the Windows installer works end to end, and the Docker image builds.
 name: CI
 on:
   push:
@@ -36,6 +36,38 @@ jobs:
           python install.py --help
           python install.py --settings-only --port 8900 --no-notify
           python -c "import json,os; c=json.load(open(os.path.join(os.environ['QBT_STATS_DIR'],'settings.json'))); assert c['QBT_STATS_PORT']==8900, c; print(c)"
+
+  end-to-end:
+    # several instances against pretend qBittorrents, one instance against the last release on made-up statistics,
+    # and the in-app update and beta channel against a pretend GitHub (described at the top of each file)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0   # the release tags, for the comparison and the update from 0.5.0
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - name: Waiting longer while qBittorrent is away
+        run: python tests/backoff.py
+      - name: Several instances
+        run: python tests/instances.py
+      - name: Ten instances
+        if: runner.os == 'Linux'   # eleven programs at once: over 5 minutes on macOS runners, 1 on Linux
+        run: python tests/ten.py
+      - name: Same answers as the last release
+        run: python tests/compare.py
+      - name: Statistics from every release carry over, and back to the last one
+        if: runner.os == 'Linux'   # starts qbt-stats dozens of times; each start takes ~35 s on macOS runners
+        run: python tests/upgrade.py
+      - name: In-app update and betas
+        if: runner.os == 'Linux'   # starts qbt-stats dozens of times; each start takes ~35 s on macOS runners
+        run: python tests/update.py
 
   oldest-python:
     # the oldest supported Python; setup-python no longer offers 3.9 on current runners
