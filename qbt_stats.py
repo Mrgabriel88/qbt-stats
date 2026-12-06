@@ -840,7 +840,8 @@ class Sampler:
         self.lock = threading.Lock()
         self.speed, self.peers = {}, {}   # hour -> running totals
         self.minutes = {}                 # minute -> running totals (not yet written to the database)
-        self.recent = []                  # (time, up, down) not yet written to the database
+        self.recent = []                  # (time, up, down) of the last hour; kept after they're written, so a
+        self.written = 0                  # reader never misses those still being saved; `written`: the newest saved
         self.last = None                  # the newest (time, up, down, upload limit), for /metrics
         self.connected = 0                # connected peers at the last check
         self.rid, self.tor = 0, {}        # sync/maindata state: hash -> [connected seeds, connected leechers]
@@ -906,7 +907,8 @@ class Sampler:
             speed, self.speed = self.speed, {}
             peers, self.peers = self.peers, {}
             minutes, self.minutes = self.minutes, {}
-            raw, self.recent = self.recent, []
+            raw = [x for x in self.recent if x[0] > self.written - 60]   # again the last minute: harmless, and
+            self.written = raw[-1][0] if raw else self.written            # covers a save that didn't go through
         con.executemany("INSERT OR REPLACE INTO speed_raw VALUES(?,?,?)", raw)
         con.execute("DELETE FROM speed_raw WHERE t < ?", (int(time.time()) - RAW_KEEP,))
         con.executemany(
@@ -3487,15 +3489,15 @@ def speed_history(q):
     if span <= RAW_KEEP:
         con = db()
         several = len(view_ids()) > 1
-        per = {}   # instance -> its samples, from the database and not yet written
-        for r in con.execute(f"SELECT t, up, dl{', inst' if several else ', 0'} FROM speed_raw WHERE t >= ? "
-                             "ORDER BY t", (t0,)):
-            per.setdefault(r[3], []).append((r[0], r[1], r[2]))
+        per = {}   # instance -> {time: sample}: from the database, and those in memory (partly the same ones)
+        for r in con.execute(f"SELECT t, up, dl{', inst' if several else ', 0'} FROM speed_raw WHERE t >= ?", (t0,)):
+            per.setdefault(r[3], {})[r[0]] = (r[0], r[1], r[2])
         con.close()
         for sm in view_samplers():
             with sm.lock:
-                per.setdefault(sm.inst["id"] if several else 0, []).extend(x for x in sm.recent if x[0] >= t0)
-        raw = combine_raw(list(per.values())) if per else []
+                mine = per.setdefault(sm.inst["id"] if several else 0, {})
+                mine.update((x[0], x) for x in sm.recent if x[0] >= t0)
+        raw = combine_raw([sorted(d.values()) for d in per.values()]) if per else []
         if span <= 900:
             return {"now": now, "span": span, "step": SPEED_EVERY if len(view_ids()) == 1 else 3, "first": first,
                     "points": [{"t": t, "up": u, "down": d} for t, u, d in raw]}
