@@ -763,6 +763,9 @@ body.readonly .act-only { display: none !important; }
   <div class="f"><span class="lbl">Speeds in</span>
     <div class="seg" id="units" role="group" aria-label="Speed unit"><button data-u="bytes">MB/s</button><button data-u="bits">Mbit/s</button></div>
     <div class="s-hint">Internet plans are sold in Mbit/s; 1 MB/s = 8 Mbit/s.</div></div>
+  <div class="f"><span class="lbl">Sizes in</span>
+    <div class="seg" id="sizes" role="group" aria-label="Size unit"><button data-s="kb">KB, MB, GB</button><button data-s="kib">KiB, MiB, GiB</button></div>
+    <div class="s-hint">The same amounts, 1,024 bytes to a KB; KiB is how qBittorrent writes it. The data cap stays in GB as providers count them.</div></div>
   <div class="f"><label for="datefmt">Dates and times</label><select id="datefmt"></select></div>
   <div class="f"><span class="lbl">Cards</span><div><button class="btn" id="open-customize">Rearrange or hide cards…</button></div></div>
   <div id="srv-off" class="note" hidden>The service's own settings can only be changed on the computer qbt-stats runs on.</div>
@@ -868,8 +871,12 @@ const LANG_PARAM = (() => { try { return new URLSearchParams(location.search).ge
 let LOCALE = (() => { try { const l = LANG_PARAM; return l ? [Intl.getCanonicalLocales(l)[0]] : pickLocale(DATE_FMT); } catch { return pickLocale(DATE_FMT); } })();
 setHour();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Sizes: counted in 1,024s either way; KiB, MiB … (like qBittorrent) if the settings say so (per browser)
+let SIZES_IEC = false;
+try { SIZES_IEC = localStorage.getItem("qbt-stats-sizes") === "kib"; } catch {}
+const MB_NAME = () => SIZES_IEC ? "MiB" : "MB";
 function bytes(n) {
-  n = n || 0; const u = ["B","KB","MB","GB","TB","PB"]; let i = 0;
+  n = n || 0; const u = SIZES_IEC ? ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] : ["B", "KB", "MB", "GB", "TB", "PB"]; let i = 0;
   while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (i === 0 ? Math.round(n) : n.toFixed(Math.abs(n) < 10 ? 2 : Math.abs(n) < 100 ? 1 : 0)) + " " + u[i];
 }
@@ -2628,7 +2635,7 @@ function limitDialog(hashes, current) {
     <h2>${what}</h2>
     ${!global && hashes.length === 1 ? `<p class="sub" style="margin:-4px 0 10px">${esc((tByHash(hashes[0]) || {}).name || "")}</p>` : ""}
     ${current != null ? `<p class="sub">Now: ${current > 0 ? speed(current) : "no limit"}</p>` : ""}
-    <label>Limit <input type="number" name="v" min="0" step="0.1" value="${current > 0 ? +(current / MB).toFixed(2) : ""}" placeholder="no limit" style="width:120px" autofocus> MB/s</label>
+    <label>Limit <input type="number" name="v" min="0" step="0.1" value="${current > 0 ? +(current / MB).toFixed(2) : ""}" placeholder="no limit" style="width:120px" autofocus> ${MB_NAME()}/s</label>
     <p class="sub">Leave it empty or 0 for no limit.${global ? " This caps all torrents together." : " This caps each torrent on its own; the global limit still applies."}</p>
     <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Set limit</button></div></form>`,
     d => {
@@ -3498,6 +3505,7 @@ $("#upd-check").onclick = () => checkUpdate(true);
 $("#ver").onclick = () => { if ($("#ver").classList.contains("new")) openSettings().then(() => { checkUpdate(false); $("#upd-out").scrollIntoView({ block: "center" }); }); };
 async function openSettings() {
   pressed("#units", "u", SPEED_BITS ? "bits" : "bytes");
+  pressed("#sizes", "s", SIZES_IEC ? "kib" : "kb"); $('#units [data-u="bytes"]').textContent = MB_NAME() + "/s";
   $("#upd-ver").textContent = "qbt-stats " + ((data && data.version) || "");
   $("#upd-out").textContent = "";
   if (data && data.update) checkUpdate(false);
@@ -3642,6 +3650,11 @@ $("#settings").addEventListener("change", e => { if (e.target.name === "s-login"
 onBtn("#units", d => {
   SPEED_BITS = d.u === "bits"; try { localStorage.setItem("qbt-stats-units", d.u); } catch {}
   pressed("#units", "u", d.u); if (data) render(); if (liveData) renderLive();
+});
+onBtn("#sizes", d => {
+  SIZES_IEC = d.s === "kib"; try { localStorage.setItem("qbt-stats-sizes", d.s); } catch {}
+  pressed("#sizes", "s", d.s); $('#units [data-u="bytes"]').textContent = MB_NAME() + "/s";
+  if (data) render(); if (liveData) { renderLive(); drawLiveChart(); } if (fame) drawFame(); if (st.d) openDetail(st.d, true);
 });
 $("#open-customize").onclick = () => { $("#settings").close(); setCustomizing(true); scrollTo({ top: 0, behavior: "smooth" }); };
 $("#s-test").onclick = async () => {
