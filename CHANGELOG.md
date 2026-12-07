@@ -1,18 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.5.2
 
-Goes out with the first beta of 0.6.0. The changes below are finished and stable, not part of what the beta tests.
+Small features, and the parts of 0.6.0-beta.1 that don't need several qBittorrents. Beta testers stay on the beta: 0.5.2 counts as older than 0.6.0-beta.1, so it isn't offered to them, and Docker's `beta` tag stays on the beta.
+
+### New
+
+- **Choose a torrent's emoji** in emoji mode: right-click a torrent's name (press and hold on a phone), or *Emoji…* in its details, and pick 📺 🎬 🎵 🎧 🎙 📖 🎮 🍥 🐧 💿 📷 or *Automatic*. ([#17](https://github.com/Mrgabriel88/qbt-stats/issues/17))
+  - *For every torrent in …* chooses for a whole category, e.g. 🎬 for all of *radarr*. A torrent's own choice wins over its category's.
+  - Kept in the data folder (`library.json`), so every device shows the same. Devices that can only look may change it too: it only changes how the page looks.
+  - New: 🎙 podcasts and 📷 photos, also guessed from the category.
+- **Share limits from qbt-stats**: *Share limit…* next to *Upload limit…*, for selected torrents and in a torrent's details. Choose qBittorrent's global limit, no limit, or a ratio of your own. The dialog says what qBittorrent does when a torrent reaches it (stop it, remove it, or remove it with its files), as set in qBittorrent.
+- **Ratio goals as qBittorrent's limits**: in *Set goals…*, *Use my ratio goals as qBittorrent's limit* gives each torrent its goal as its share limit, also new torrents later. Off unless you turn it on, and turning it on or off first lists the torrents that change. Limits you set yourself, here or in qBittorrent, stay as they are; turning it off gives the others back to qBittorrent's global limit.
+- **Sizes in KiB, MiB, GiB** like qBittorrent, if you like: *Settings → Display → Sizes in*. The same amounts, only named differently; KB, MB, GB stays the default. The data cap stays in GB as providers count them.
+- **Your router's names work**: other devices can open the dashboard by the computer's name without an ending, or with `.lan`, `.home`, `.home.arpa`, `.internal` or `.localdomain`, not only `.local`. Other names, such as a reverse proxy's, can be added in the settings (*Other names*, or `QBT_STATS_HOSTS`).
 
 ### Changed
 
+- **Fewer requests while qBittorrent is away**: the speed check, normally every 1.5 seconds, waits longer each time qBittorrent doesn't answer (5, 10, 30, then 60 seconds), and is back to normal as soon as it answers.
+- **A wrong password is tried only once**, so qBittorrent doesn't ban this computer. qbt-stats says so and waits until the login is changed in the settings.
 - **Easier to read release notes** in *Settings → Updates*: what's new comes as **New**, **Changed** and **Fixed** lists, one line per change, and a click opens its details. Long lists show the first 5 with *Show more*. The release date and install steps are left out (the settings show both already), and formatting such as bold text, keys and links displays properly.
-
 - **Trend arrows in emoji mode**: the comparisons with the period before (the totals, the average and peak upload speed, blocked connections) show ↗️ and ↘️ instead of ▲ and ▼, and ➡️ for no change. They show the direction only: more isn't always better.
+- **README**: what's stored and for how long, settings for slow hardware, and troubleshooting.
 
 ### Fixed
 
 - **Long release notes were cut off** after 4,000 characters in the settings; they're now shown in full.
+- **The disk space chart**: no axis labels over the card, and no repeated values on its axis.
 
 ## 0.5.1
 

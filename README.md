@@ -212,7 +212,7 @@ Check these settings first:
 - **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
 - **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
 
-The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.5` and `0.5.1` are available (older versions too, e.g. `0.4.0`), and `beta` for test versions of the next release.
+The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.5` and `0.5.2` are available (older versions too, e.g. `0.4.0`), and `beta` for test versions of the next release.
 
 In Docker, the dashboard is **read-only** by default: inside a container, every browser looks like another device. To pause, limit and remove torrents from the page, set `QBT_STATS_ACT_FROM` to the IP addresses that may do so.
 
