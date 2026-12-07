@@ -381,6 +381,9 @@ a.lnk:hover, a.lnk:focus-visible { color: var(--up); text-decoration: underline;
 .toast { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; font-size: 13px;
   box-shadow: 0 4px 14px rgba(0,0,0,.18); display: flex; gap: 12px; align-items: center; }
 .toast.bad { border-color: var(--danger); color: var(--danger); }
+.emo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.emo-pick { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 22px; padding: 8px 4px; }
+.emo-pick .sub { font-size: 11px; }
 dialog { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); color: var(--text-primary); padding: 20px; width: min(500px, 92vw); }
 dialog::backdrop { background: rgba(0,0,0,.35); }
 #find { width: min(560px, 94vw); padding: 12px; margin-top: 12vh; }
@@ -1764,12 +1767,20 @@ function torrentAge(t, now = new Date()) {
 const cake = t => { const y = EMOJI && torrentAge(t); if (!y) return "";
   const text = `${y === 1 ? "1 year" : y + " years"} old today! Added on ${new Date(t.added_on * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "long", year: "numeric" })}. Happy birthday 🎉`;
   return `<button type="button" class="info cake" data-info="${esc(text)}" aria-label="Torrent birthday: ${esc(text)}">🎂</button>`; };
-// Emoji mode: what a torrent is, from its category (e.g. radarr, tv-sonarr, lidarr) or else its name
-const TT = { tv: ["📺", "TV show"], movie: ["🎬", "Movie"], music: ["🎵", "Music"], audiobook: ["🎧", "Audiobook"], book: ["📖", "Book"],
-  game: ["🎮", "Game"], anime: ["🍥", "Anime"], linux: ["🐧", "Linux"], software: ["💿", "Software"] };
-const TT_VIDEO = /\b(2160p|1080p|720p|576p|480p|4K|UHD|Blu ?Ray|BDRip|BRRip|WEB ?DL|WEB ?Rip|WEB|HDTV|DVD ?Rip|DVDs?|REMUX|x26[45]|H ?26[45]|HEVC|AVC|XviD|DivX|mkv|mp4|avi)\b/i;
+// Emoji mode: what a torrent is. Chosen by you (right-click or long press a torrent, or its details), for the torrent
+// or its whole category (the torrent's own choice wins); else guessed from its category (radarr, tv-sonarr …) or name
+const TT = { tv: ["📺", "TV show"], movie: ["🎬", "Movie"], music: ["🎵", "Music"], audiobook: ["🎧", "Audiobook"],
+  podcast: ["🎙", "Podcast"], book: ["📖", "Book"], game: ["🎮", "Game"], anime: ["🍥", "Anime"], linux: ["🐧", "Linux"],
+  software: ["💿", "Software"], photo: ["📷", "Photos"] };
 function torrentType(t) {
+  const e = (data && data.emoji) || {}, k = (e.torrents || {})[t.hash] || (e.cats || {})[t.cat || ""];
+  return k && TT[k] ? TT[k] : autoType(t);
+}
+const TT_VIDEO = /\b(2160p|1080p|720p|576p|480p|4K|UHD|Blu ?Ray|BDRip|BRRip|WEB ?DL|WEB ?Rip|WEB|HDTV|DVD ?Rip|DVDs?|REMUX|x26[45]|H ?26[45]|HEVC|AVC|XviD|DivX|mkv|mp4|avi)\b/i;
+function autoType(t) {
   const c = (t.cat || "").toLowerCase(), raw = t.name || "", n = raw.replace(/[._\-\[\](){}+]+/g, " ");
+  if (/podcast/.test(c)) return TT.podcast;
+  if (/photo|picture|image/.test(c)) return TT.photo;
   if (/sonarr|\btv\b|series|\bshows?\b/.test(c)) return TT.tv;
   if (/radarr|movie|film/.test(c)) return TT.movie;
   if (/audiobook/.test(c)) return TT.audiobook;
@@ -1779,6 +1790,7 @@ function torrentType(t) {
   if (/anime/.test(c)) return TT.anime;
   if (/software|\bapps?\b|programs?/.test(c)) return TT.software;
   if (/\baudiobook|\bm4b\b|\bunabridged\b/i.test(n)) return TT.audiobook;
+  if (/\bpodcasts?\b/i.test(n)) return TT.podcast;
   if (/\b(ubuntu|kubuntu|xubuntu|debian|fedora|archlinux|arch linux|linux ?mint|manjaro|kali|opensuse|centos|rocky|almalinux|pop os|elementary ?os|raspios|endeavouros|zorin|nixos|gentoo|slackware|tails)\b/i.test(n)) return TT.linux;
   if (/^\s*\[?(SubsPlease|Erai raws|HorribleSubs|Judas|ASW|EMBER|Anime Time|SSA)\b/i.test(n) || /\bBatch\b/i.test(n)) return TT.anime;
   if (/\bS\d{1,2}( ?E\d{1,3})?\b|\bSeasons? ?\d|\bTV Series\b|\bComplete (Series|Season)|\b\d{1,2}x\d{2}\b/i.test(n) ||
@@ -1791,6 +1803,53 @@ function torrentType(t) {
   return null;
 }
 const typeEmoji = t => { const k = EMOJI && torrentType(t.cat !== undefined ? t : (tByHash(t.hash) || t)); return k ? emo(k[0], k[1]) : ""; };
+
+// The emoji picker: for one torrent or for its whole category; "Automatic" goes back to the guess
+function emojiDialog(hash) {
+  const t = tByHash(hash);
+  if (!t) return;
+  const e = (data && data.emoji) || { torrents: {}, cats: {} }, cat = t.cat || "";
+  const own = e.torrents[hash], ofCat = cat && e.cats[cat], auto = autoType(t);
+  const kinds = Object.entries(TT).map(([k, [em, name]]) =>
+    `<button type="button" class="btn emo-pick${(own || ofCat) === k ? " primary" : ""}" data-kind="${k}" title="${name}">` +
+    `${em}<span class="sub">${name}</span></button>`).join("");
+  dialog(`<form method="dialog">
+    <h2>Emoji for this torrent</h2>
+    <p class="sub" style="margin:-4px 0 10px">${esc(t.name)}</p>
+    <div class="emo-grid">${kinds}
+      <button type="button" class="btn emo-pick${own || ofCat ? "" : " primary"}" data-kind="" title="Guessed from the category and name">` +
+      `${auto ? auto[0] : "∅"}<span class="sub">Automatic</span></button></div>
+    ${cat ? `<label style="display:block;margin-top:14px"><input type="checkbox" name="cat"${!own && ofCat ? " checked" : ""}>` +
+      ` For every torrent in <b>${esc(cat)}</b></label>
+    <p class="sub">A torrent's own choice wins over its category's.</p>` : ""}
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button></div></form>`, () => {});
+  $$("#dlg .emo-pick").forEach(b => b.onclick = async () => {
+    const box = $("#dlg [name=cat]"), forCat = !!box && box.checked, kind = b.dataset.kind || null;
+    $("#dlg").close();
+    try {
+      let r = await post("/api/emoji", forCat ? { cat, kind } : { hash, kind });
+      // choosing for the category takes back this torrent's own choice, so the category's shows
+      if (forCat && e.torrents[hash]) r = await post("/api/emoji", { hash, kind: null });
+      data.emoji = r.emoji; render();
+      if (st.d === "t:" + hash) openDetail(st.d, true);
+    } catch (err) { toast("Not saved: " + err.message, null, true); }
+  });
+}
+
+// Opening the picker: right-click a torrent's name, or press and hold it on a phone (emoji mode only)
+document.addEventListener("contextmenu", e => {
+  const a = EMOJI && e.target.closest('[data-open^="t:"]');
+  if (a) { e.preventDefault(); emojiDialog(a.dataset.open.slice(2)); }
+});
+let holdTimer = null, held = false;
+document.addEventListener("touchstart", e => {
+  const a = EMOJI && e.target.closest('[data-open^="t:"]');
+  held = false;
+  if (a) holdTimer = setTimeout(() => { held = true; emojiDialog(a.dataset.open.slice(2)); }, 550);
+}, { passive: true });
+["touchend", "touchmove", "touchcancel"].forEach(ev => document.addEventListener(ev, () => clearTimeout(holdTimer), { passive: true }));
+// after a long press, the finger's lift must not also open the torrent's details
+document.addEventListener("click", e => { if (held) { held = false; e.preventDefault(); e.stopPropagation(); } }, true);
 // Emoji mode, after a torrent's name: 🐘 the biggest, 🎯 reached its ratio goal, 🧟 uploading again after a year of silence
 let bigHash = null, bigOf = null;
 function torrentEmoji(t) {
@@ -2385,7 +2444,7 @@ function drawTorrent(j) {
   const TS = { 0: "Disabled", 1: "Not contacted", 2: "Working", 3: "Updating", 4: "Not working" };
   $("#dr-body").innerHTML = `
     <div class="kicker">Torrent</div><h1>${typeEmoji({ ...t, cat: t.category ?? "" })}${esc(t.name)}${cake(t)}</h1>
-    <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}</div>
+    <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}${EMOJI ? `<a class="badge" href="#" data-emoji="${esc(t.hash)}" title="Choose this torrent's emoji">Emoji…</a>` : ""}</div>
     <div class="acts act-only" data-hash="${esc(t.hash)}">
       <button class="btn" data-dact="${isStopped(state) ? "start" : "stop"}">${isStopped(state) ? "Resume" : "Pause"}</button>
       <button class="btn" data-dact="limit" data-lim="${lim || 0}">Upload limit: ${lim > 0 ? speed(lim) : "none"}…</button>
@@ -3020,6 +3079,8 @@ document.addEventListener("click", e => {
   if (more) { const t = more.previousElementSibling, k = tableKey(t); expanded.has(k) ? expanded.delete(k) : expanded.add(k); return applyLimit(t); }
   const open = e.target.closest("[data-open]");
   if (open) { e.preventDefault(); return openDetail(open.dataset.open); }
+  const pick = e.target.closest("[data-emoji]");
+  if (pick) { e.preventDefault(); return emojiDialog(pick.dataset.emoji); }
   const zm = e.target.closest("[data-zoom]");
   if (zm) {
     e.preventDefault();

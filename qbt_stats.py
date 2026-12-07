@@ -1491,7 +1491,7 @@ def stats(q):
         "WHERE (SELECT MAX(hour) FROM torrent_hour WHERE hash = r.hash AND up > 0 AND hour < r.first) < r.first - 365 * 86400",
         (wk,))]
     lib = read_library()
-    out["goals"], out["followed"] = lib["goals"], lib["trackers"]
+    out["goals"], out["followed"], out["emoji"] = lib["goals"], lib["trackers"], lib["emoji"]
     con.close()
     return out
 
@@ -2373,8 +2373,13 @@ def metrics():
 
 # ---------------------------------------------------------------- ratio goals and followed trackers
 # library.json: {"goals": {"default": 2.0, "cats": {"Linux": 5}}, "trackers": ["seedpool.org", ...] or null,
-# "reached": [hashes already announced]}. trackers null = the trackers of private torrents.
+# "reached": [hashes already announced], "emoji": {"torrents": {hash: kind}, "cats": {category: kind}}}.
+# trackers null = the trackers of private torrents.
 LIBRARY_FILE = DATA_DIR / "library.json"
+LIBRARY_LOCK = threading.Lock()   # the collector and the web server both change library.json
+
+# Emoji mode: the kinds a torrent's emoji can be chosen from (the page has the emoji themselves, in TT)
+EMOJI_KINDS = {"tv", "movie", "music", "audiobook", "podcast", "book", "game", "anime", "linux", "software", "photo"}
 
 
 def read_library():
@@ -2386,6 +2391,9 @@ def read_library():
     lib["goals"] = {"default": float(g.get("default") or 0), "cats": {k: float(v) for k, v in (g.get("cats") or {}).items() if v}}
     lib.setdefault("trackers", None)
     lib.setdefault("reached", [])
+    e = lib.get("emoji") if isinstance(lib.get("emoji"), dict) else {}
+    lib["emoji"] = {k: {str(n): v for n, v in (e.get(k) or {}).items() if v in EMOJI_KINDS}
+                    for k in ("torrents", "cats")}
     return lib
 
 
@@ -2400,6 +2408,11 @@ def goal_of(lib, cat):
 
 
 def library_change(body):
+    with LIBRARY_LOCK:
+        return _library_change(body)
+
+
+def _library_change(body):
     """{"goals": {"default": 2, "cats": {...}}} and/or {"trackers": [...] or null}."""
     lib = read_library()
     if "goals" in body:
@@ -2425,7 +2438,35 @@ def library_change(body):
     return {"goals": lib["goals"], "trackers": lib["trackers"]}
 
 
+def emoji_change(body):
+    """Emoji mode: choose the emoji of one torrent ({"hash": ...}) or of a whole category ({"cat": ...}).
+    {"kind": "movie"} chooses one of EMOJI_KINDS; {"kind": null} goes back to the automatic one.
+    A torrent's own choice wins over its category's. Read-only devices may change it: it only changes the look."""
+    kind = body.get("kind")
+    if kind is not None and kind not in EMOJI_KINDS:
+        raise ValueError("Unknown emoji kind.")
+    if isinstance(body.get("hash"), str) and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", body["hash"]):
+        part, key = "torrents", body["hash"].lower()
+    elif isinstance(body.get("cat"), str) and body["cat"].strip():
+        part, key = "cats", body["cat"][:200]
+    else:
+        raise ValueError("Say which torrent (hash) or category (cat).")
+    with LIBRARY_LOCK:
+        lib = read_library()
+        if kind:
+            lib["emoji"][part][key] = kind
+        else:
+            lib["emoji"][part].pop(key, None)
+        write_library(lib)
+    return {"emoji": lib["emoji"]}
+
+
 def goals_watch(con):
+    with LIBRARY_LOCK:
+        _goals_watch(con)
+
+
+def _goals_watch(con):
     """Announce torrents that reached their ratio goal, once each."""
     lib = read_library()
     if not (lib["goals"]["default"] or lib["goals"]["cats"]):
@@ -3350,7 +3391,8 @@ class Handler(BaseHTTPRequestHandler):
         origin = self.headers.get("Origin")
         local = self.is_local()
         allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library",
-                                                        "/api/update/install") else local
+                                                        "/api/update/install") else \
+            self.host_ok() if self.path == "/api/emoji" else local   # emoji: only the look, like reading
         if (not allowed or self.headers.get("X-QBT-Stats") != "1"
                 or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
@@ -3371,6 +3413,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = block_change(body, SERVER_QBT)
             elif self.path == "/api/library":
                 res = library_change(body)
+            elif self.path == "/api/emoji":
+                res = emoji_change(body)
             elif self.path == "/api/update/install":
                 res = start_update()
             else:
