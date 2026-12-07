@@ -1,14 +1,24 @@
-"""Ratio goals and followed trackers."""
+"""Ratio goals, followed trackers, chosen emoji and share limits."""
 
 import json
 import os
+import re
+import threading
 
-from .config import DATA_DIR, notify
-from . import database
+from .config import DATA_DIR, log, notify, RUNNING
+from . import database, instances, view
 
-# library.json: {"goals": {"default": 2.0, "cats": {"Linux": 5}}, "trackers": ["seedpool.org", ...] or null,
-# "reached": [hashes already announced]}. trackers null = the trackers of private torrents.
+# library.json, one for every instance:
+# {"goals": {"default": 2.0, "cats": {"Linux": 5}}, "trackers": ["seedpool.org", ...] or null,
+#  "reached": [hashes already announced], "emoji": {"torrents": {hash: kind}, "cats": {category: kind}},
+#  "goal_limits": false, "limit_applied": {hash: ratio}, "limit_applied_more": {"2": {hash: ratio}, ...}}.
+# trackers null = the trackers of private torrents. limit_applied: the ratio limits the goals gave instance 1's
+# torrents (where 0.5.2 keeps them, so going back works); limit_applied_more: the other instances'.
 LIBRARY_FILE = DATA_DIR / "library.json"
+LIBRARY_LOCK = threading.RLock()   # the collectors and the web server all change library.json
+
+# Emoji mode: the kinds a torrent's emoji can be chosen from (the page has the emoji themselves, in TT)
+EMOJI_KINDS = {"tv", "movie", "music", "audiobook", "podcast", "book", "game", "anime", "linux", "software", "photo"}
 
 
 def read_library():
@@ -20,12 +30,36 @@ def read_library():
     lib["goals"] = {"default": float(g.get("default") or 0), "cats": {k: float(v) for k, v in (g.get("cats") or {}).items() if v}}
     lib.setdefault("trackers", None)
     lib.setdefault("reached", [])
+    e = lib.get("emoji") if isinstance(lib.get("emoji"), dict) else {}
+    lib["emoji"] = {k: {str(n): v for n, v in (e.get(k) or {}).items() if v in EMOJI_KINDS}
+                    for k in ("torrents", "cats")}
+    lib["goal_limits"] = bool(lib.get("goal_limits"))
+    lib["limit_applied"] = _applied(lib)
+    lib.pop("limit_applied_more", None)
     return lib
 
 
+def _ratios(d):
+    d = d if isinstance(d, dict) else {}
+    return {str(h): float(v) for h, v in d.items() if isinstance(v, (int, float))}
+
+
+def _applied(lib):
+    """In memory, limit_applied is {instance id: {hash: ratio}}."""
+    more = lib.get("limit_applied_more")
+    more = more if isinstance(more, dict) else {}
+    out = {int(i): _ratios(d) for i, d in more.items() if str(i).isdigit() and int(i) != 1}
+    out[1] = _ratios(lib.get("limit_applied"))
+    return out
+
+
 def write_library(lib):
+    data = dict(lib)
+    applied = lib.get("limit_applied") or {}
+    data["limit_applied"] = applied.get(1, {})
+    data["limit_applied_more"] = {str(i): d for i, d in sorted(applied.items()) if i != 1 and d}
     tmp = LIBRARY_FILE.with_suffix(".tmp")
-    tmp.write_text(json.dumps(lib, indent=2))
+    tmp.write_text(json.dumps(data, indent=2))
     os.replace(tmp, LIBRARY_FILE)
 
 
@@ -34,7 +68,12 @@ def goal_of(lib, cat):
 
 
 def library_change(body):
-    """{"goals": {"default": 2, "cats": {...}}} and/or {"trackers": [...] or null}."""
+    with LIBRARY_LOCK:
+        return _library_change(body)
+
+
+def _library_change(body):
+    """{"goals": {"default": 2, "cats": {...}}}, {"trackers": [...] or null} and/or {"goal_limits": true}."""
     lib = read_library()
     if "goals" in body:
         g = body["goals"] or {}
@@ -55,11 +94,150 @@ def library_change(body):
         if t is not None and (not isinstance(t, list) or not all(isinstance(x, str) for x in t)):
             raise ValueError("trackers should be a list of tracker names, or null")
         lib["trackers"] = None if t is None else sorted({x.strip()[:200] for x in t if x.strip()})
+    if "goal_limits" in body:
+        lib["goal_limits"] = bool(body["goal_limits"])
+    if "goal_limits" in body or ("goals" in body and lib["goal_limits"]):
+        for iid in list(RUNNING):   # at once, not only at the next collection
+            if view.client(iid):
+                apply_goal_limits(view.client(iid), iid, lib)
     write_library(lib)
-    return {"goals": lib["goals"], "trackers": lib["trackers"]}
+    return {"goals": lib["goals"], "trackers": lib["trackers"], "goal_limits": lib["goal_limits"]}
 
 
+# ---------------------------------------------------------------- share limits
+# A torrent's share limit is qBittorrent's own: when its ratio reaches it, qBittorrent does what its global
+# setting says (Options → BitTorrent → Seeding limits): stop the torrent, remove it, remove it with its files,
+# or super-seed. ratioLimit: -2 = like the global limit, -1 = no limit, else the ratio.
+# Each instance has its own limits; a torrent in two instances can have a different limit in each.
+SHARE_ACTIONS = {0: "stop", 1: "remove", 2: "super_seed", 3: "remove_files"}
+
+
+def share_global(qbt):
+    """qBittorrent's global ratio limit, and what it does with a torrent that reaches any ratio limit."""
+    p = qbt.get("app/preferences")
+    return {"enabled": bool(p.get("max_ratio_enabled")), "ratio": p.get("max_ratio", -1),
+            "action": SHARE_ACTIONS.get(p.get("max_ratio_act"), "stop")}
+
+
+def set_share_limits(qbt, hashes, ratio):
+    """Set the ratio limit of these torrents. The call also sets the seeding time limits, so each torrent keeps
+    its own: torrents are sent in groups that share them."""
+    if not hashes:
+        return
+    groups = {}
+    for t in qbt.get("torrents/info", hashes="|".join(hashes)):
+        k = (t.get("seeding_time_limit", -2), t.get("inactive_seeding_time_limit", -2))
+        groups.setdefault(k, []).append(t["hash"])
+    for (seed, idle), hs in groups.items():
+        qbt.post("torrents/setShareLimits", hashes="|".join(hs), ratioLimit=f"{ratio:g}",
+                 seedingTimeLimit=seed, inactiveSeedingTimeLimit=idle)
+
+
+def goal_limit_changes(torrents, lib, iid, on):
+    """With "Use my ratio goals as qBittorrent's limit": each torrent's goal becomes its ratio limit. Only
+    torrents that follow the global limit (-2), or still have the limit this switch gave them, are changed:
+    a limit set by hand, here or in qBittorrent, stays. Turned off, the limits it gave go back to the global one.
+    -> [(hash, name, category, limit now, new limit)]"""
+    applied = lib["limit_applied"].get(iid, {})
+    out = []
+    for t in torrents:
+        h, now = t["hash"], t.get("ratio_limit", -2)
+        given = applied.get(h)
+        ours = given is not None and abs(now - given) < 0.005
+        if on and (now == -2 or ours):
+            goal = goal_of(lib, t.get("category"))
+            new = goal if goal > 0 else -2
+        elif not on and ours:
+            new = -2
+        else:
+            continue
+        if abs(new - now) >= 0.005:
+            out.append((h, t.get("name", h), t.get("category") or "", now, new))
+    return out
+
+
+def apply_goal_limits(qbt, iid, lib):
+    """Bring one instance's ratio limits in line with the switch and the goals; notes what it set in lib."""
+    changes = goal_limit_changes(qbt.get("torrents/info"), lib, iid, lib["goal_limits"])
+    for new in {c[4] for c in changes}:
+        set_share_limits(qbt, [c[0] for c in changes if c[4] == new], new)
+    applied = lib["limit_applied"].setdefault(iid, {})
+    for h, _, _, _, new in changes:
+        if new == -2:
+            applied.pop(h, None)
+        else:
+            applied[h] = new
+    if changes:
+        log("ratio goals as limits:", len(changes), "torrent(s) changed")
+    return changes
+
+
+def goal_limits_watch(qbt, iid):
+    """With the switch on: new torrents, and goals changed, get their limit at the next collection."""
+    with LIBRARY_LOCK:
+        lib = read_library()
+        if lib["goal_limits"] and apply_goal_limits(qbt, iid, lib):
+            write_library(lib)
+
+
+def share_preview(q):
+    """For the page: qBittorrent's global limit, and with goals=1 or 0 which torrents the switch would change.
+    The global limit is that of the instance with ?hash=, or of the first instance shown. The switch is for
+    every instance, so its changes are listed for each recording one (with its name when there are several)."""
+    rec = [i for i in RUNNING if view.client(i)]
+    if q.get("hash"):
+        qbt = view.torrent_client(q["hash"].lower())
+    else:
+        shown = [i for i in view.view_ids() if i in rec]
+        qbt = view.client(shown[0]) if shown else None
+    if qbt is None:
+        raise ValueError("This instance isn't recording, so its limits can't be read.")
+    out = {"global": share_global(qbt)}
+    if q.get("goals") in ("0", "1"):
+        lib, many = read_library(), len(rec) > 1
+        out["changes"], out["globals"] = [], []
+        for iid in rec:
+            c = view.client(iid)
+            name = instances.instance(iid)["name"] if many else ""
+            out["globals"].append({**share_global(c), "inst": name})
+            out["changes"] += [{"hash": h, "name": n, "cat": cat, "from": a, "to": b, "inst": name}
+                               for h, n, cat, a, b in goal_limit_changes(c.get("torrents/info"), lib, iid,
+                                                                         q["goals"] == "1")]
+    return out
+
+
+# ---------------------------------------------------------------- emoji
+def emoji_change(body):
+    """Emoji mode: choose the emoji of one torrent ({"hash": ...}) or of a whole category ({"cat": ...}).
+    {"kind": "movie"} chooses one of EMOJI_KINDS; {"kind": null} goes back to the automatic one. A torrent's own
+    choice wins over its category's, in every instance. Read-only devices may change it: it only changes the look."""
+    kind = body.get("kind")
+    if kind is not None and kind not in EMOJI_KINDS:
+        raise ValueError("Unknown emoji kind.")
+    h = body.get("hash")
+    if isinstance(h, str) and re.fullmatch(r"[0-9a-fA-F]{40}|[0-9a-fA-F]{64}", h):
+        part, key = "torrents", h.lower()
+    elif isinstance(body.get("cat"), str) and body["cat"].strip():
+        part, key = "cats", body["cat"][:200]
+    else:
+        raise ValueError("Say which torrent (hash) or category (cat).")
+    with LIBRARY_LOCK:
+        lib = read_library()
+        if kind:
+            lib["emoji"][part][key] = kind
+        else:
+            lib["emoji"][part].pop(key, None)
+        write_library(lib)
+    return {"emoji": lib["emoji"]}
+
+
+# ---------------------------------------------------------------- ratio goals reached
 def goals_watch(con):
+    with LIBRARY_LOCK:
+        _goals_watch(con)
+
+
+def _goals_watch(con):
     """Announce torrents that reached their ratio goal, once each."""
     lib = read_library()
     if not (lib["goals"]["default"] or lib["goals"]["cats"]):

@@ -559,16 +559,23 @@ class Collector:
             if updates.PAUSED.is_set():
                 time.sleep(1)
                 continue
+            ok = False
             try:
                 with updates.COLLECT_LOCK:
                     self.tick()
                 self.state.update(error=None, last_ok=int(time.time()))
+                ok = True
             except Exception as e:  # qBittorrent closed, network hiccup, ...
                 self.state["error"] = str(e)
                 log(f"collect failed{'' if primary else ' (' + self.inst['name'] + ')'}:", e)
                 if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, OSError)) \
                         and not isinstance(e, PermissionError):
                     self.watch_problem("down")
+            try:   # each instance's own torrents get their goal as their share limit
+                if ok:
+                    library.goal_limits_watch(self.qbt, self.iid)
+            except Exception as e:
+                log("ratio goals as limits failed:", e)
             if primary:
                 try:
                     self.weekly_summary()

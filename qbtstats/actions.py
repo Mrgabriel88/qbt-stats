@@ -1,11 +1,11 @@
-"""Changing things in qBittorrent: pause, resume, limits, remove."""
+"""Changing things in qBittorrent: pause, resume, upload and share limits, remove."""
 
 import re
 import sqlite3
 import urllib.request
 
 from .config import DATA_DIR, log, RUNNING
-from . import database, instances, view
+from . import database, instances, library, view
 
 HASH_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
@@ -57,7 +57,7 @@ def _do_action(body, qbt, iid):
     act = body.get("action")
     hashes = [h for h in body.get("hashes", []) if isinstance(h, str) and HASH_RE.fullmatch(h)]
     joined = "|".join(hashes)
-    if act in ("stop", "start", "delete", "set_torrent_up_limit") and not hashes:
+    if act in ("stop", "start", "delete", "set_torrent_up_limit", "set_share_limit") and not hashes:
         raise ValueError("no torrents selected")
     if act in ("stop", "start"):
         try:
@@ -77,9 +77,23 @@ def _do_action(body, qbt, iid):
         qbt.post("transfer/setUploadLimit", limit=max(0, int(body.get("limit", 0))))
     elif act == "set_torrent_up_limit":
         qbt.post("torrents/setUploadLimit", hashes=joined, limit=max(0, int(body.get("limit", 0))))
+    elif act == "set_share_limit":
+        library.set_share_limits(qbt, hashes, share_ratio(body.get("ratio")))
     else:
         raise ValueError("unknown action")
     log("action:", act, f"{len(hashes)} torrent(s)" if hashes else "",
         "with files" if act == "delete" and body.get("delete_files") else "",
-        f"limit={body.get('limit')}" if "limit" in body else "")
+        f"limit={body.get('limit')}" if "limit" in body else "",
+        f"ratio={body.get('ratio')}" if "ratio" in body else "")
     return {"ok": True, "count": len(hashes)}
+
+
+def share_ratio(v):
+    """A share limit from the page: -2 (like the global limit), -1 (none) or a ratio."""
+    try:
+        ratio = float(v)
+    except (TypeError, ValueError):
+        raise ValueError("A share limit should be a ratio, like 2 or 1.5.") from None
+    if ratio not in (-2, -1) and not 0 <= ratio <= 9998:
+        raise ValueError("A share limit should be a ratio from 0 to 9998.")
+    return ratio

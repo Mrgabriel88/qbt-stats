@@ -345,7 +345,8 @@ def stats(q):
         "WHERE (SELECT MAX(hour) FROM torrent_hour WHERE hash = r.hash AND up > 0 AND hour < r.first) < r.first - 365 * 86400",
         (wk,))]
     lib = library.read_library()
-    out["goals"], out["followed"] = lib["goals"], lib["trackers"]
+    out["goals"], out["followed"], out["emoji"] = lib["goals"], lib["trackers"], lib["emoji"]
+    out["goal_limits"] = lib["goal_limits"]
     con.close()
     return out
 
