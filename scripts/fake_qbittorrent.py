@@ -15,7 +15,9 @@ DB = sys.argv[1] + "/stats.db" if len(sys.argv) > 1 else "demo-data/stats.db"
 START = time.time()
 # preferences the dashboard may change (IP filter, banned IPs); kept in memory only
 PREFS = {"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
-         "ip_filter_path": "", "banned_IPs": ""}
+         "ip_filter_path": "", "banned_IPs": "", "max_ratio_enabled": True, "max_ratio": 2, "max_ratio_act": 0}
+# share limits per torrent (ratio, seeding time, inactive seeding time): -2 = like the global limit
+LIMITS = {}
 rnd = random.Random()
 # made-up peers: a mix of home providers, VPN exits and servers, so the torrent drawer has a crowd
 DEMO_PEERS = [("83.77.12.40", "ch", "Switzerland"), ("178.197.230.9", "ch", "Switzerland"),
@@ -43,7 +45,9 @@ def torrents():
                     "num_complete": r["num_complete"], "num_incomplete": r["num_incomplete"],
                     "category": r["category"], "tags": r["tags"], "progress": 1, "total_wasted": r["total_wasted"],
                     "last_activity": int(t), "tracker": "https://" + (r["tracker"] or "") + "/announce",
-                    "save_path": "/srv/torrents", "up_limit": -1, "dl_limit": -1, "amount_left": 0})
+                    "save_path": "/srv/torrents", "up_limit": -1, "dl_limit": -1, "amount_left": 0,
+                    **dict(zip(("ratio_limit", "seeding_time_limit", "inactive_seeding_time_limit"),
+                               LIMITS.get(r["hash"], (-2, -2, -2))))})
     return out
 
 
@@ -73,6 +77,13 @@ class H(BaseHTTPRequestHandler):
             n = int(self.headers.get("Content-Length") or 0)
             form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
             PREFS.update(json.loads(form.get("json", "{}")))
+            return self.reply("")
+        if p == "torrents/setShareLimits":
+            n = int(self.headers.get("Content-Length") or 0)
+            form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
+            for h in form["hashes"].split("|"):
+                LIMITS[h] = (float(form["ratioLimit"]), int(form["seedingTimeLimit"]),
+                             int(form["inactiveSeedingTimeLimit"]))
             return self.reply("")
         if p == "transfer/banPeers":
             return self.reply("")

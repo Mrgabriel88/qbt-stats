@@ -744,7 +744,8 @@ body.readonly .act-only { display: none !important; }
 <div id="actionbar" hidden>
   <span class="n" id="ab-n"></span>
   <button class="btn small" data-act="stop">Pause</button><button class="btn small" data-act="start">Resume</button>
-  <button class="btn small" data-act="limit">Upload limit…</button><button class="btn small danger" data-act="delete">Remove…</button>
+  <button class="btn small" data-act="limit">Upload limit…</button><button class="btn small" data-act="share">Share limit…</button>
+  <button class="btn small danger" data-act="delete">Remove…</button>
   <button class="btn small" data-act="clear">Clear selection</button>
 </div>
 <div id="toasts" aria-live="polite"></div>
@@ -1876,7 +1877,7 @@ function renderGoals(ts) {
   const done = withGoal.filter(t => (t.ratio ?? 0) >= goalOf(t)).sort((a, b) => b.size - a.size);
   const todo = withGoal.filter(t => (t.ratio ?? 0) < goalOf(t)).sort((a, b) => (b.ratio ?? 0) / goalOf(b) - (a.ratio ?? 0) / goalOf(a));
   const free = done.reduce((a, t) => a + t.size, 0);
-  $("#goal-sum").textContent = `${num(done.length)} of ${num(withGoal.length)} reached`;
+  $("#goal-sum").textContent = `${num(done.length)} of ${num(withGoal.length)} reached` + (data.goal_limits ? " · qBittorrent's limits follow them" : "");
   const prog = t => { const p = Math.min(1, (t.ratio ?? 0) / goalOf(t)); return [`<span class="prog"><i style="width:${(p * 100).toFixed(0)}%"></i></span>${Math.round(p * 100)}%`, p]; };
   $("#goal-body").innerHTML =
     (done.length ? `<h3 style="margin:10px 0 4px">Reached their goal <span class="sub">${bytes(free)} you could free by removing them</span></h3>` +
@@ -1890,8 +1891,12 @@ $("#goal-edit").onclick = () => {
   if (!f.hidden) { f.hidden = true; return; }
   f.innerHTML = `<div class="goal-grid"><span><b>All torrents</b> <span class="sub">(unless their category has its own)</span></span><input type="number" min="0" step="0.1" data-cat="" value="${g.default || ""}" placeholder="none">` +
     (data.categories || []).map(c => `<span>${esc(c)}</span><input type="number" min="0" step="0.1" data-cat="${esc(c)}" value="${g.cats[c] ?? ""}" placeholder="like all">`).join("") +
-    `</div><button class="btn primary small" id="goal-save">Save goals</button> <span class="sub">Empty = no goal. You get a notification when torrents reach theirs.</span>`;
+    `</div><button class="btn primary small" id="goal-save">Save goals</button> <span class="sub">Empty = no goal. You get a notification when torrents reach theirs.</span>` +
+    `<label class="chk" style="margin-top:12px"><input type="checkbox" id="goal-limits"${data.goal_limits ? " checked" : ""}>` +
+    `<span>Use my ratio goals as qBittorrent's limit<span class="sub">Each torrent's goal becomes its share limit in qBittorrent,` +
+    ` which then stops or removes it there, as set in qBittorrent. Off unless you turn it on.</span></span></label>`;
   f.hidden = false;
+  $("#goal-limits").onchange = e => goalLimitsDialog(e.target.checked, e.target);
   $("#goal-save").onclick = async () => {
     const goals = { default: 0, cats: {} };
     $$("#goal-form input").forEach(i => { const v = parseFloat(i.value); if (i.dataset.cat === "") goals.default = v || 0; else if (v > 0) goals.cats[i.dataset.cat] = v; });
@@ -2448,6 +2453,7 @@ function drawTorrent(j) {
     <div class="acts act-only" data-hash="${esc(t.hash)}">
       <button class="btn" data-dact="${isStopped(state) ? "start" : "stop"}">${isStopped(state) ? "Resume" : "Pause"}</button>
       <button class="btn" data-dact="limit" data-lim="${lim || 0}">Upload limit: ${lim > 0 ? speed(lim) : "none"}…</button>
+      <button class="btn" data-dact="share" data-ratio="${L ? L.ratio_limit ?? -2 : -2}">Share limit: ${limitText(L ? L.ratio_limit ?? -2 : -2)}…</button>
       <button class="btn danger" data-dact="delete">Remove…</button>
     </div>
     <section class="card"><div class="mini-tiles">
@@ -2571,6 +2577,7 @@ async function runAction(action, hashes, extra = {}, quiet) {
       toast((action === "stop" ? "Paused " : "Resumed ") + n, () => runAction(back, hashes, {}, true).then(() => toast("Undone")));
     } else if (action === "delete") toast(`Removed ${n}` + (extra.delete_files ? " and deleted the files" : " (files kept on disk)"));
     else if (action === "set_up_limit") toast(extra.limit ? "Global upload limit set to " + speed(extra.limit) : "Global upload limit removed");
+    else if (action === "set_share_limit") toast(`Share limit of ${n}: ${limitText(extra.ratio)}`);
     else toast(extra.limit ? `Upload limit of ${speed(extra.limit)} set for ${n}` : `Upload limit removed for ${n}`);
   }
   if (data) {   // show the change at once; the next collection (every 30 s) confirms it
@@ -2628,6 +2635,62 @@ function limitDialog(hashes, current) {
       const limit = Math.max(0, Math.round((parseFloat(d.querySelector("[name=v]").value) || 0) * MB));
       global ? runAction("set_up_limit", [], { limit }) : runAction("set_torrent_up_limit", hashes, { limit });
     });
+}
+
+// Share limits: qBittorrent's own per-torrent ratio limit. -2 = like qBittorrent's global limit, -1 = none.
+// What happens at the limit is qBittorrent's global choice (Options → BitTorrent → Seeding limits).
+const limitText = v => v == null || v <= -2 ? "like global" : v === -1 || v < 0 ? "none" : (+v).toFixed(2);
+const SHARE_ACTION = { stop: "stops it", remove: "removes it from qBittorrent (the files stay)",
+  remove_files: "removes it and deletes its files", super_seed: "switches it to super seeding" };
+function shareAtLimit(g) {
+  const bad = g.action === "remove" || g.action === "remove_files";
+  return `<p class="sub">At its limit, qBittorrent <b${bad ? ' style="color:var(--danger)"' : ""}>${SHARE_ACTION[g.action] || "stops it"}</b>` +
+    ` (its setting under Options → BitTorrent → Seeding limits).</p>`;
+}
+async function shareDialog(hashes, current) {
+  let g;
+  try { g = (await (await fetch("/api/share-limits")).json()).global; } catch { g = null; }
+  if (!g) return toast("Couldn't ask qBittorrent for its limits.", null, true);
+  const one = hashes.length === 1, cur = current ?? -2;
+  dialog(`<form method="dialog">
+    <h2>${one ? "Share limit for this torrent" : `Share limit for ${plural(hashes.length, "torrent")}`}</h2>
+    ${one ? `<p class="sub" style="margin:-4px 0 10px">${esc((tByHash(hashes[0]) || {}).name || "")}</p>` : ""}
+    <label style="display:block"><input type="radio" name="k" value="-2"${cur <= -2 ? " checked" : ""}> Like qBittorrent's global limit
+      <span class="sub">(${g.enabled ? "ratio " + (+g.ratio).toFixed(2) : "none set"})</span></label>
+    <label style="display:block"><input type="radio" name="k" value="-1"${cur === -1 ? " checked" : ""}> No limit</label>
+    <label style="display:block"><input type="radio" name="k" value="r"${cur >= 0 ? " checked" : ""}> A ratio of
+      <input type="number" name="v" min="0" max="9998" step="0.1" value="${cur >= 0 ? +(+cur).toFixed(2) : 2}" style="width:90px"></label>
+    ${shareAtLimit(g)}
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Set limit</button></div></form>`,
+    d => {
+      const k = d.querySelector("[name=k]:checked").value;
+      const ratio = k === "r" ? Math.max(0, parseFloat(d.querySelector("[name=v]").value) || 0) : +k;
+      runAction("set_share_limit", hashes, { ratio });
+    });
+  $("#dlg [name=v]").onfocus = () => { $('#dlg [name=k][value="r"]').checked = true; };
+}
+// "Use my ratio goals as qBittorrent's limit": shows which torrents change before turning it on or off
+async function goalLimitsDialog(on, box) {
+  let r;
+  try { r = await (await fetch("/api/share-limits?goals=" + (on ? 1 : 0))).json(); } catch { r = null; }
+  if (!r || !r.global) { box.checked = !on; return toast("Couldn't ask qBittorrent for its limits.", null, true); }
+  const rows = r.changes;
+  dialog(`<form method="dialog">
+    <h2>${on ? "Use your ratio goals as qBittorrent's limits?" : "Give the limits back to qBittorrent?"}</h2>
+    <p class="sub">${on ? "Each torrent gets its goal as its share limit, also new ones later. Torrents with a limit of their own keep it."
+      : "The torrents this switch gave a limit go back to qBittorrent's global limit."}</p>
+    ${on ? shareAtLimit(r.global) : ""}
+    ${rows.length ? `<ul>${rows.slice(0, 12).map(c => `<li>${esc(c.name)} <span class="sub">${limitText(c.from)} → ${limitText(c.to)}</span></li>`).join("")}` +
+      `${rows.length > 12 ? `<li class="sub">and ${num(rows.length - 12)} more</li>` : ""}</ul>` : `<p>No torrent changes now.</p>`}
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button>` +
+    `<button class="btn primary">${on ? "Turn on" : "Turn off"}${rows.length ? ` (${plural(rows.length, "torrent")})` : ""}</button></div></form>`,
+    async () => {
+      try { const x = await post("/api/library", { goal_limits: on }); data.goal_limits = box.checked = x.goal_limits; renderGoals(torrents());
+        toast(on ? "qBittorrent's limits now follow your goals." : "The limits are back to qBittorrent's."); }
+      catch (e) { box.checked = !on; toast("Not saved: " + e.message, null, true); }
+    });
+  // closed without turning it on or off (Cancel, Esc): the box shows the switch as it is
+  $("#dlg").addEventListener("close", () => { box.checked = !!data.goal_limits; }, { once: true });
 }
 
 // =========================================================== CUSTOMIZABLE LAYOUT
@@ -3101,6 +3164,7 @@ document.addEventListener("click", e => {
     const hs = [...selected], a = ab.dataset.act;
     if (a === "clear") { selected.clear(); return updateActionBar(); }
     if (a === "limit") return limitDialog(hs);
+    if (a === "share") return shareDialog(hs);
     if (a === "delete") return removeDialog(hs);
     return runAction(a, hs);
   }
@@ -3108,6 +3172,7 @@ document.addEventListener("click", e => {
   if (da) {
     const h = da.closest("[data-hash]").dataset.hash, a = da.dataset.dact;
     if (a === "limit") return limitDialog([h], +da.dataset.lim);
+    if (a === "share") return shareDialog([h], +da.dataset.ratio);
     if (a === "delete") return removeDialog([h]);
     return runAction(a, [h]);
   }

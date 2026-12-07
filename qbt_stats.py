@@ -1158,6 +1158,10 @@ class Collector:
                 con.close()
             except Exception as e:
                 log("data cap check failed:", e)
+            try:
+                goal_limits_watch(self.qbt)
+            except Exception as e:
+                log("ratio goals as limits failed:", e)
             time.sleep(INTERVAL)
 
 
@@ -1492,6 +1496,7 @@ def stats(q):
         (wk,))]
     lib = read_library()
     out["goals"], out["followed"], out["emoji"] = lib["goals"], lib["trackers"], lib["emoji"]
+    out["goal_limits"] = lib["goal_limits"]
     con.close()
     return out
 
@@ -2394,6 +2399,9 @@ def read_library():
     e = lib.get("emoji") if isinstance(lib.get("emoji"), dict) else {}
     lib["emoji"] = {k: {str(n): v for n, v in (e.get(k) or {}).items() if v in EMOJI_KINDS}
                     for k in ("torrents", "cats")}
+    lib["goal_limits"] = bool(lib.get("goal_limits"))
+    a = lib.get("limit_applied") if isinstance(lib.get("limit_applied"), dict) else {}
+    lib["limit_applied"] = {str(h): float(v) for h, v in a.items() if isinstance(v, (int, float))}
     return lib
 
 
@@ -2434,8 +2442,85 @@ def _library_change(body):
         if t is not None and (not isinstance(t, list) or not all(isinstance(x, str) for x in t)):
             raise ValueError("trackers should be a list of tracker names, or null")
         lib["trackers"] = None if t is None else sorted({x.strip()[:200] for x in t if x.strip()})
+    if "goal_limits" in body:
+        lib["goal_limits"] = bool(body["goal_limits"])
+    if "goal_limits" in body or ("goals" in body and lib["goal_limits"]):
+        apply_goal_limits(SERVER_QBT, lib)   # at once, not only at the next collection
     write_library(lib)
-    return {"goals": lib["goals"], "trackers": lib["trackers"]}
+    return {"goals": lib["goals"], "trackers": lib["trackers"], "goal_limits": lib["goal_limits"]}
+
+
+# ---------------------------------------------------------------- share limits
+# A torrent's share limit is qBittorrent's own: when its ratio reaches it, qBittorrent does what its global setting
+# says (Options → BitTorrent → Seeding limits): stop the torrent, remove it, remove it with its files, or super-seed.
+# ratioLimit: -2 = like the global limit, -1 = no limit, else the ratio.
+SHARE_ACTIONS = {0: "stop", 1: "remove", 2: "super_seed", 3: "remove_files"}
+
+
+def share_global(qbt):
+    """qBittorrent's global ratio limit, and what it does with a torrent that reaches any ratio limit."""
+    p = qbt.get("app/preferences")
+    return {"enabled": bool(p.get("max_ratio_enabled")), "ratio": p.get("max_ratio", -1),
+            "action": SHARE_ACTIONS.get(p.get("max_ratio_act"), "stop")}
+
+
+def set_share_limits(qbt, hashes, ratio):
+    """Set the ratio limit of these torrents. The call also sets the seeding time limits, so each torrent keeps its
+    own: torrents are sent in groups that share them."""
+    if not hashes:
+        return
+    groups = {}
+    for t in qbt.get("torrents/info", hashes="|".join(hashes)):
+        k = (t.get("seeding_time_limit", -2), t.get("inactive_seeding_time_limit", -2))
+        groups.setdefault(k, []).append(t["hash"])
+    for (seed, idle), hs in groups.items():
+        qbt.post("torrents/setShareLimits", hashes="|".join(hs), ratioLimit=f"{ratio:g}",
+                 seedingTimeLimit=seed, inactiveSeedingTimeLimit=idle)
+
+
+def goal_limit_changes(torrents, lib, on):
+    """With "Use my ratio goals as qBittorrent's limit": each torrent's goal becomes its ratio limit. Only torrents
+    that follow the global limit (-2), or still have the limit this switch gave them, are changed: a limit set by
+    hand, here or in qBittorrent, stays. Turned off, the limits it gave go back to the global one.
+    -> [(hash, name, category, limit now, new limit)]"""
+    out = []
+    for t in torrents:
+        h, now = t["hash"], t.get("ratio_limit", -2)
+        given = lib["limit_applied"].get(h)
+        ours = given is not None and abs(now - given) < 0.005
+        if on and (now == -2 or ours):
+            goal = goal_of(lib, t.get("category"))
+            new = goal if goal > 0 else -2
+        elif not on and ours:
+            new = -2
+        else:
+            continue
+        if abs(new - now) >= 0.005:
+            out.append((h, t.get("name", h), t.get("category") or "", now, new))
+    return out
+
+
+def apply_goal_limits(qbt, lib):
+    """Bring the torrents' ratio limits in line with the switch and the goals; notes what it set in lib."""
+    changes = goal_limit_changes(qbt.get("torrents/info"), lib, lib["goal_limits"])
+    for new in {c[4] for c in changes}:
+        set_share_limits(qbt, [c[0] for c in changes if c[4] == new], new)
+    for h, _, _, _, new in changes:
+        if new == -2:
+            lib["limit_applied"].pop(h, None)
+        else:
+            lib["limit_applied"][h] = new
+    if changes:
+        log("ratio goals as limits:", len(changes), "torrent(s) changed")
+    return changes
+
+
+def share_preview(qbt, on):
+    """For the page: qBittorrent's global limit, and which torrents the switch would change."""
+    lib = read_library()
+    rows = goal_limit_changes(qbt.get("torrents/info"), lib, on)
+    return {"global": share_global(qbt),
+            "changes": [{"hash": h, "name": n, "cat": c, "from": a, "to": b} for h, n, c, a, b in rows]}
 
 
 def emoji_change(body):
@@ -2464,6 +2549,14 @@ def emoji_change(body):
 def goals_watch(con):
     with LIBRARY_LOCK:
         _goals_watch(con)
+
+
+def goal_limits_watch(qbt):
+    """With the switch on: new torrents, and goals changed, get their limit at the next collection."""
+    with LIBRARY_LOCK:
+        lib = read_library()
+        if lib["goal_limits"] and apply_goal_limits(qbt, lib):
+            write_library(lib)
 
 
 def _goals_watch(con):
@@ -3111,7 +3204,7 @@ def do_action(body, qbt):
     act = body.get("action")
     hashes = [h for h in body.get("hashes", []) if isinstance(h, str) and HASH_RE.fullmatch(h)]
     joined = "|".join(hashes)
-    if act in ("stop", "start", "delete", "set_torrent_up_limit") and not hashes:
+    if act in ("stop", "start", "delete", "set_torrent_up_limit", "set_share_limit") and not hashes:
         raise ValueError("no torrents selected")
     if act in ("stop", "start"):
         try:
@@ -3131,11 +3224,20 @@ def do_action(body, qbt):
         qbt.post("transfer/setUploadLimit", limit=max(0, int(body.get("limit", 0))))
     elif act == "set_torrent_up_limit":
         qbt.post("torrents/setUploadLimit", hashes=joined, limit=max(0, int(body.get("limit", 0))))
+    elif act == "set_share_limit":
+        try:
+            ratio = float(body.get("ratio"))
+        except (TypeError, ValueError):
+            raise ValueError("A share limit should be a ratio, like 2 or 1.5.") from None
+        if ratio not in (-2, -1) and not 0 <= ratio <= 9998:
+            raise ValueError("A share limit should be a ratio from 0 to 9998.")
+        set_share_limits(qbt, hashes, ratio)
     else:
         raise ValueError("unknown action")
     log("action:", act, f"{len(hashes)} torrent(s)" if hashes else "",
         "with files" if act == "delete" and body.get("delete_files") else "",
-        f"limit={body.get('limit')}" if "limit" in body else "")
+        f"limit={body.get('limit')}" if "limit" in body else "",
+        f"ratio={body.get('ratio')}" if "ratio" in body else "")
     return {"ok": True, "count": len(hashes)}
 
 
@@ -3365,7 +3467,9 @@ class Handler(BaseHTTPRequestHandler):
             routes = {"/api/stats": lambda: stats(q), "/api/torrent": lambda: torrent_detail(q, SERVER_QBT),
                       "/api/country": lambda: country_detail(q), "/api/isp": lambda: isp_detail(q),
                       "/api/live": lambda: live(SERVER_QBT), "/api/speed": lambda: speed_history(q), "/api/series": lambda: chart_series(q), "/api/ispinfo": lambda: isp_info(q), "/api/dimsearch": lambda: dim_search(q), "/api/update": lambda: check_release(60 if q.get("force") else 3600), "/api/update/status": update_status, "/api/fame": lambda: hall_of_fame(q),
-                      "/api/version": lambda: {"version": __version__}}
+                      "/api/version": lambda: {"version": __version__},
+                      # share limits: qBittorrent's global limit, and with goals=1 what the switch would change
+                      "/api/share-limits": lambda: share_preview(SERVER_QBT, q.get("goals") == "1")}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
             res = routes[u.path]()
