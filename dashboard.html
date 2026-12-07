@@ -2500,6 +2500,19 @@ function drawTorrent(j) {
 }
 // "· #3 of 135 countries": where this country or provider stands in the period
 const rankText = (j, f) => { const r = j.ranks && j.ranks[f]; return r && r[0] ? ` · <b>#${num(r[0])}</b> of ${num(r[1])} ${j.cc ? "countries" : "providers"}` : ""; };
+// A country's top ISPs, sorted by upload, download or both (remembered per browser)
+const ISP_BY = [["up", "Uploaded to"], ["down", "Downloaded from"], ["both", "Both"]];
+let ispBy = "up";
+try { ispBy = localStorage.getItem("qbt-stats-isp-by") || "up"; } catch {}
+function drawCountryIsps(j) {
+  const by = j.totals.down && j.isp_by ? ispBy : "up";
+  const rows = ((j.isp_by || {})[by] || j.isp).map(r => ({ ...r, both: r.up + r.down }));
+  const total = j.totals[by === "both" ? "up" : by] + (by === "both" ? j.totals.down : 0);
+  // "Both": each bar shows its upload and download side by side
+  const split = r => `linear-gradient(90deg, var(--up) ${(r.up / (r.both || 1) * 100).toFixed(1)}%, var(--down) 0)`;
+  bars("#dr-isp", markDupIsps(rows), by, total, by === "down" ? "var(--down)" : "var(--up)", iName, bytes,
+    by === "both" ? { colorOf: split } : {});
+}
 function drawCountry(j) {
   const T = j.totals, kind = Object.fromEntries(j.kind.map(r => [r.key, r]));
   const share = k => T.up ? pct((kind[k] || {}).up || 0, T.up) : "–";
@@ -2514,14 +2527,21 @@ function drawCountry(j) {
     </div>
     <div class="legend barl"><span><i style="background:var(--up)"></i>Uploaded</span>${T.down ? `<span><i style="background:var(--down)"></i>Downloaded</span>` : ""}</div>
     <div class="chart" id="dr-chart"></div></section>
-    <section class="card"><h2>Top ISPs</h2><ul class="bars" id="dr-isp"></ul></section>
+    <section class="card"><div class="ctl"><h2 style="margin:0">Top ISPs</h2><span class="spacer"></span>${T.down ?
+      `<select class="fame-pick" id="dr-isp-by" aria-label="Top ISPs: sort by">${ISP_BY.map(([k, n]) =>
+        `<option value="${k}"${k === ispBy ? " selected" : ""}>${n}</option>`).join("")}</select>` : ""}</div>
+      <ul class="bars" id="dr-isp"></ul></section>
     <section class="card"><h2>Torrents they downloaded most</h2><div id="dr-t"></div></section>
     <section class="card"><h2>VPN or home connection?</h2><div id="dr-kind"></div></section>
     <section class="card"><h2>Peer software</h2><div id="dr-cl"></div></section>
     <section class="card"><h2>How peers were found</h2><div id="dr-src"></div></section>
 `;
   drawerChart(j, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])]);
-  bars("#dr-isp", markDupIsps(j.isp), "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
+  drawCountryIsps(j);
+  if ($("#dr-isp-by")) $("#dr-isp-by").onchange = e => {
+    ispBy = e.target.value; try { localStorage.setItem("qbt-stats-isp-by", ispBy); } catch {}
+    drawCountryIsps(j);
+  };
   $("#dr-t").innerHTML = torrentList(j.torrents);
   const sum = rows => rows.reduce((a, r) => ({ up: a.up + r.up, down: a.down + r.down, conns: a.conns + r.conns }), { up: 0, down: 0, conns: 0 });
   breakdown("#dr-kind", j.kind, sum(j.kind), true, kindName, "Connection type");
@@ -2859,7 +2879,7 @@ function bars(sel, list, f, total, color, labelFn, fmt = bytes, o = {}) {
   if (!list.length) { el.innerHTML = `<li class="empty">${o.empty || "No data yet."}</li>`; return; }
   const max = o.max || list[0][f] || 1;
   el.innerHTML = list.map((c, i) => { const t = `${esc(c.name)}: ${fmt(c[f])}`; return `<li><span class="name" title="${t}">${o.ranked ? `<span class="rk">${num(c.rank || i + 1)}.</span>` : ""}${labelFn(c)}</span>
-    <span title="${t}"><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${color}"></div></span>
+    <span title="${t}"><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${o.colorOf ? o.colorOf(c) : color}"></div></span>
     <span class="num"><strong>${fmt(c[f])}</strong> · ${pct(c[f], total)}</span></li>`; }).join("");
 }
 function breakdown(sel, rows, t, showConns, nameFn = r => esc(r.name), first = "", limit = 0) {

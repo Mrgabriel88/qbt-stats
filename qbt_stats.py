@@ -1583,6 +1583,11 @@ def country_detail(q):
             "SELECT key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE cc = ? AND dim = ? "
             "AND day >= ? AND day <= ? GROUP BY key ORDER BY SUM(up) + SUM(down) + SUM(conns) DESC LIMIT 15",
             (cc, dim, r.d0, r.end)), dim)
+    # Top ISPs: the page sorts them by upload, by download or by both, so the top 15 for each
+    out["isp_by"] = {by: _labelled(con, con.execute(
+        "SELECT key, SUM(up) up, SUM(down) down, SUM(conns) conns FROM cd_day WHERE cc = ? AND dim = 'isp' "
+        f"AND day >= ? AND day <= ? GROUP BY key ORDER BY {order} DESC LIMIT 15", (cc, r.d0, r.end)), "isp")
+        for by, order in (("up", "SUM(up)"), ("down", "SUM(down)"), ("both", "SUM(up) + SUM(down)"))}
     out["torrents"] = [dict(x) for x in con.execute(
         "SELECT d.hash, t.name, SUM(d.up) up, SUM(d.down) down FROM td_day d JOIN torrents t USING(hash) "
         "WHERE d.dim = 'country' AND d.key = ? AND d.day >= ? AND d.day <= ? GROUP BY d.hash "
