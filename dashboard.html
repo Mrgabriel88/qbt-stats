@@ -780,6 +780,8 @@ body.readonly .act-only { display: none !important; }
     <div class="f"><label for="s-port">Port</label><input type="number" id="s-port" min="1024" max="65535" style="max-width:120px"></div>
     <label class="chk"><input type="checkbox" id="s-lan"><span>Other devices at home may open it<span class="sub">Phones and tablets on your Wi-Fi can look, but not pause, limit or remove torrents.</span></span></label>
     <label class="chk s-sub"><input type="checkbox" id="s-remote"><span>…and change these settings<span class="sub">Including blocking. Anyone on your Wi-Fi could then change them. Only this computer can turn this on or off.</span></span></label>
+    <div class="f" id="s-hosts-row"><label for="s-hosts">Other names</label><div><input type="text" id="s-hosts" placeholder="e.g. qbt.example.home, nas" autocomplete="off" spellcheck="false">
+      <div class="s-hint" id="s-hosts-hint">Names other devices use to open this page, separated by commas: from your router, or a reverse proxy.</div></div></div>
     <label class="chk"><input type="checkbox" id="s-notify"><span>Notifications<span class="sub">The Monday summary, and a warning when the download disk is almost full.</span></span></label>
     <div class="f"><label for="s-cap">Monthly data cap</label><div>
       <input type="number" id="s-cap" min="0" step="any" placeholder="none" style="max-width:90px"> <select id="s-cap-unit"><option value="1">GB</option><option value="1000">TB</option></select>
@@ -3148,12 +3150,12 @@ function showLoginFields() {
   $("#s-test-out").textContent = "";
 }
 // "…and change these settings" only means something while other devices may open the page at all
-function remoteLan() { $("#s-remote").closest("label").hidden = !$("#s-lan").checked; }
+function remoteLan() { $("#s-remote").closest("label").hidden = $("#s-hosts-row").hidden = !$("#s-lan").checked; }
 $("#s-lan").addEventListener("change", remoteLan);
 function settingsBody(withLogin) {
   const b = { qbt_url: $("#s-url").value, port: +$("#s-port").value, lan: $("#s-lan").checked, notify: $("#s-notify").checked, alerts: $("#s-alerts").checked,
     remote_settings: $("#s-lan").checked && $("#s-remote").checked, update_check: $("#s-upd").checked, beta: $("#s-beta").checked,
-    cap_gb: (+$("#s-cap").value || 0) * +$("#s-cap-unit").value, cap_count: $("#s-cap-count").value, cap_day: +$("#s-cap-day").value };
+    cap_gb: (+$("#s-cap").value || 0) * +$("#s-cap-unit").value, cap_count: $("#s-cap-count").value, cap_day: +$("#s-cap-day").value, hosts: $("#s-hosts").value };
   const fixedLogin = ["QBT_API_KEY", "QBT_USER", "QBT_PASS"].some(k => (srvSettings.fixed || []).includes(k));
   if (withLogin || !fixedLogin) Object.assign(b, { login: loginKind(), key: $("#s-key").value, user: $("#s-user").value, pass: $("#s-pass").value });
   return b;
@@ -3387,10 +3389,12 @@ async function openSettings() {
     $("#s-cap").value = S.cap_gb ? (big ? S.cap_gb / 1000 : S.cap_gb) : ""; $("#s-cap-unit").value = big ? "1000" : "1";
     $("#s-cap-count").value = S.cap_count; $("#s-cap-day").value = String(S.cap_day);
     $("#s-lan").checked = S.lan; $("#s-notify").checked = S.notify; $("#s-alerts").checked = S.alerts; $("#s-remote").checked = S.remote_settings; $("#s-upd").checked = S.update_check; $("#s-beta").checked = !!S.beta;
+    $("#s-hosts").value = S.hosts || "";
+    if (S.host_name) $("#s-hosts-hint").textContent = `${S.host_name}.local, ${S.host_name}.lan and ${S.host_name}.home already work. Other names devices use to open this page, separated by commas: from your router, or a reverse proxy.`;
     document.querySelector(`[name="s-login"][value="${S.login}"]`).checked = true;
-    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS", "s-upd": "QBT_STATS_UPDATE_CHECK", "s-beta": "QBT_STATS_BETA", "s-cap": "QBT_STATS_CAP_GB", "s-cap-unit": "QBT_STATS_CAP_GB", "s-cap-count": "QBT_STATS_CAP_COUNT", "s-cap-day": "QBT_STATS_CAP_DAY" };
+    const lock = { "s-url": "QBT_URL", "s-port": "QBT_STATS_PORT", "s-lan": "QBT_STATS_LAN", "s-notify": "QBT_STATS_NOTIFY", "s-alerts": "QBT_STATS_ALERTS", "s-remote": "QBT_STATS_REMOTE_SETTINGS", "s-upd": "QBT_STATS_UPDATE_CHECK", "s-beta": "QBT_STATS_BETA", "s-cap": "QBT_STATS_CAP_GB", "s-cap-unit": "QBT_STATS_CAP_GB", "s-cap-count": "QBT_STATS_CAP_COUNT", "s-cap-day": "QBT_STATS_CAP_DAY", "s-hosts": "QBT_STATS_HOSTS" };
     Object.entries(lock).forEach(([id, k]) => { $("#" + id).disabled = fixed.has(k); $("#" + id).title = fixed.has(k) ? "Set by the environment variable " + k : ""; });
-    if (!canAct()) ["s-lan", "s-remote"].forEach(id => { $("#" + id).disabled = true; $("#" + id).title = "Only on the computer qbt-stats runs on"; });
+    if (!canAct()) ["s-lan", "s-remote", "s-hosts"].forEach(id => { $("#" + id).disabled = true; $("#" + id).title = "Only on the computer qbt-stats runs on"; });
     remoteLan();
     const loginFixed = ["QBT_API_KEY", "QBT_USER", "QBT_PASS"].filter(k => fixed.has(k));
     $$('#settings [name="s-login"], #s-key, #s-user, #s-pass').forEach(el => el.disabled = loginFixed.length > 0);

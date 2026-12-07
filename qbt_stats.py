@@ -22,6 +22,9 @@ All of these can also be kept in settings.json in the data folder; environment v
 Mostly for Docker:
   QBT_STATS_PUBLIC_PORT  the port browsers use, if it differs from QBT_STATS_PORT (port mapping)
   QBT_STATS_HOSTNAME     this machine's name, so http://<name>.local works (a container can't see it)
+  QBT_STATS_HOSTS        more names other devices may use to open the page, comma-separated (e.g. a reverse proxy's).
+                         The computer's own name already works bare and with .local, .lan, .home, .home.arpa,
+                         .internal and .localdomain
   QBT_STATS_ACT_FROM     comma-separated IPs or networks that may also pause, limit and remove torrents
                          (default: only this computer itself)
   QBT_STATS_DISK_PATH    folder to measure free space for (default: qBittorrent's download folder)
@@ -99,6 +102,7 @@ PORT = int(os.environ.get("QBT_STATS_PORT", "8899"))
 INTERVAL = int(os.environ.get("QBT_STATS_INTERVAL", "30"))
 SPEED_EVERY = float(os.environ.get("QBT_STATS_SPEED_EVERY", "1.5"))   # one tiny request
 SPEED_MIN_DAYS = 35     # per-minute speed history; older speed comes from the hourly table
+BACKOFF = (5, 10, 30, 60)   # extra seconds between speed checks after 1, 2, 3, 4+ failures in a row
 RAW_KEEP = 3600         # every 1.5-second speed sample is kept this long (~2,400 rows, ~100 KB)
 PEERS_EVERY = float(os.environ.get("QBT_STATS_PEERS_EVERY", "10"))    # only changes since the last call
 NOTIFY = os.environ.get("QBT_STATS_NOTIFY", "1") != "0"
@@ -539,12 +543,31 @@ class QBT:
         if key:
             self.opener.addheaders.append(("Authorization", f"Bearer {key}"))
         self.can_login = bool(os.environ.get("QBT_USER")) and not key
+        # A rejected password isn't tried again: qBittorrent bans an address after a few failed logins. Saving the
+        # settings restarts qbt-stats, which then tries the new login.
+        self.login_refused = None
+        self.banned = False
 
     def login(self):
+        if self.login_refused:
+            raise PermissionError(self.login_refused)
         data = urllib.parse.urlencode({"username": os.environ["QBT_USER"],
                                        "password": os.environ.get("QBT_PASS", "")}).encode()
         req = urllib.request.Request(QBT_URL + "/api/v2/auth/login", data=data, headers={"Referer": QBT_URL})
-        self.opener.open(req, timeout=15).read()
+        try:
+            r = self.opener.open(req, timeout=15)
+            ok = r.status == 204 or r.read().strip() == b"Ok."
+        except urllib.error.HTTPError as e:
+            if e.code != 403:
+                raise
+            ok, self.banned = False, True   # 403 here: qBittorrent has banned this address for a while
+        if not ok:
+            self.login_refused = (
+                "qBittorrent has blocked this computer for a while after failed logins; check the login in the "
+                "settings, and try again later" if self.banned else
+                "qBittorrent rejected the user name or password. qbt-stats stopped trying, so qBittorrent doesn't "
+                "ban this computer; check the login in the settings")
+            raise PermissionError(self.login_refused)
 
     def _open(self, req, timeout):
         try:
@@ -561,6 +584,8 @@ class QBT:
             raise
 
     def login_hint(self):
+        if self.login_refused:
+            return self.login_refused
         if os.environ.get("QBT_API_KEY", "").strip():
             return "qBittorrent rejected the API key; check it, or make a new one under Options → Web UI"
         if self.can_login:
@@ -607,6 +632,7 @@ class Sampler:
         self.connected = 0                # connected peers at the last check
         self.rid, self.tor = 0, {}        # sync/maindata state: hash -> [connected seeds, connected leechers]
         self.next_peers = 0
+        self.fails = 0                    # checks failed in a row: wait longer between them (BACKOFF)
 
     @staticmethod
     def peak(a, key, v, now):
@@ -708,9 +734,11 @@ class Sampler:
                 if t0 >= self.next_peers:
                     self.next_peers = t0 + PEERS_EVERY
                     self.sample_peers(int(t0))
+                self.fails = 0
             except Exception:    # qBittorrent not running: the 30-second collection logs and records that
                 self.rid = 0
-                time.sleep(5)
+                self.fails += 1  # ask less and less often while it stays away; back to normal once it answers
+                time.sleep(BACKOFF[min(self.fails, len(BACKOFF)) - 1])
             time.sleep(max(0.05, SPEED_EVERY - (time.time() - t0)))
 
 
@@ -1715,6 +1743,7 @@ def current_settings():
             "user": g("QBT_USER", ""), "port": PORT, "lan": LAN, "notify": NOTIFY, "alerts": ALERTS,
             "remote_settings": REMOTE_SETTINGS, "update_check": UPDATE_CHECK, "beta": BETA,
             "cap_gb": CAP_GB, "cap_count": CAP_COUNT, "cap_day": CAP_DAY,
+            "hosts": ", ".join(sorted(EXTRA_HOSTS)), "host_name": HOST_NAME,
             "fixed": sorted(ENV_FIXED), "data_dir": str(DATA_DIR), "in_docker": Path("/.dockerenv").exists(),
             "version": __version__}
 
@@ -1807,9 +1836,12 @@ def save_settings(body, local=True):
         if cap < 0 or not 1 <= day <= 28 or body.get("cap_count") not in ("up", "down", "both"):
             raise ValueError("Check the data cap: a number of GB, what it counts, and a day from 1 to 28.")
         new.update(QBT_STATS_CAP_GB=f"{cap:g}", QBT_STATS_CAP_COUNT=body["cap_count"], QBT_STATS_CAP_DAY=str(day))
+    if body.get("hosts") is not None:
+        new["QBT_STATS_HOSTS"] = ",".join(parse_hosts(body["hosts"]))
     if not local:
         new["QBT_STATS_LAN"] = "1" if LAN else "0"
         new["QBT_STATS_REMOTE_SETTINGS"] = "1" if REMOTE_SETTINGS else "0"
+        new["QBT_STATS_HOSTS"] = ",".join(sorted(EXTRA_HOSTS))
     if body.get("login") is not None:
         login = login_from(body, local or new["QBT_URL"] == QBT_URL)
         for k in LOGIN_KEYS:
@@ -3173,16 +3205,44 @@ def local_name():
 
 
 HOST_NAME = (os.environ.get("QBT_STATS_HOSTNAME") or local_name()).lower().removesuffix(".local")
+# Endings home routers give their devices' names. None of them can be registered on the internet, so a website
+# can't own e.g. "mac-studio.lan" and point it at this computer.
+HOME_SUFFIXES = ("", ".local", ".lan", ".home", ".home.arpa", ".internal", ".localdomain")
+HOSTNAME_RE = re.compile(r"(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*")
+
+
+def parse_hosts(text):
+    """QBT_STATS_HOSTS: names separated by commas or spaces, without http:// or a port. Raises ValueError."""
+    names = []
+    for n in re.split(r"[,\s]+", (text or "").strip().lower()):
+        n = n.removeprefix("http://").removeprefix("https://").rstrip("/").rstrip(".")
+        if not n:
+            continue
+        if not HOSTNAME_RE.fullmatch(n):
+            raise ValueError(f"“{n[:60]}” isn't a host name (letters, digits, - and dots, without a port).")
+        if n not in names:
+            names.append(n)
+    return names
+
+
+try:
+    EXTRA_HOSTS = set(parse_hosts(os.environ.get("QBT_STATS_HOSTS")))
+except ValueError as e:
+    print("QBT_STATS_HOSTS ignored:", e, file=sys.stderr)
+    EXTRA_HOSTS = set()
+OWN_NAMES = {n for n in {HOST_NAME, (socket.gethostname() or "").split(".")[0].lower()} if n and n != "localhost"}
+HOME_HOSTS = {n + s for n in OWN_NAMES for s in HOME_SUFFIXES} | EXTRA_HOSTS
 
 
 def lan_host_ok(host):
-    """Hosts other devices at home may use to read the dashboard: this computer's IP address or its .local name.
-    Domain names are refused, so a website can't point its own name at this server (DNS rebinding)."""
+    """Hosts other devices at home may use to read the dashboard: this computer's IP address, its own name (bare or
+    with a home ending such as .local or .lan), or a name from QBT_STATS_HOSTS. Other domain names are refused, so a
+    website can't point its own name at this server (DNS rebinding)."""
     name, _, port = host.rpartition(":")
     if port not in (str(PORT), str(PUBLIC_PORT)):
         return False
-    name = name.strip("[]").lower()
-    if HOST_NAME and name == HOST_NAME + ".local":
+    name = name.strip("[]").lower().rstrip(".")
+    if name in HOME_HOSTS:
         return True
     try:
         return ipaddress.ip_address(name).is_private
