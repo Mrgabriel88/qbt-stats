@@ -423,6 +423,9 @@ a.lnk:hover, a.lnk:focus-visible { color: var(--up); text-decoration: underline;
 .toast { background: var(--surface-1); border: 1px solid var(--border); border-radius: 10px; padding: 9px 14px; font-size: 13px;
   box-shadow: 0 4px 14px rgba(0,0,0,.18); display: flex; gap: 12px; align-items: center; }
 .toast.bad { border-color: var(--danger); color: var(--danger); }
+.emo-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 6px; }
+.emo-pick { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 22px; padding: 8px 4px; }
+.emo-pick .sub { font-size: 11px; }
 dialog { border: 1px solid var(--border); border-radius: 12px; background: var(--surface-1); color: var(--text-primary); padding: 20px; width: min(500px, 92vw); }
 dialog::backdrop { background: rgba(0,0,0,.35); }
 dialog.wide { width: min(640px, 94vw); }
@@ -789,7 +792,8 @@ body.readonly .act-only { display: none !important; }
 <div id="actionbar" hidden>
   <span class="n" id="ab-n"></span>
   <button class="btn small" data-act="stop">Pause</button><button class="btn small" data-act="start">Resume</button>
-  <button class="btn small" data-act="limit">Upload limit…</button><button class="btn small danger" data-act="delete">Remove…</button>
+  <button class="btn small" data-act="limit">Upload limit…</button><button class="btn small" data-act="share">Share limit…</button>
+  <button class="btn small danger" data-act="delete">Remove…</button>
   <button class="btn small" data-act="clear">Clear selection</button>
 </div>
 <div id="toasts" aria-live="polite"></div>
@@ -807,6 +811,9 @@ body.readonly .act-only { display: none !important; }
   <div class="f"><span class="lbl">Speeds in</span>
     <div class="seg" id="units" role="group" aria-label="Speed unit"><button data-u="bytes">MB/s</button><button data-u="bits">Mbit/s</button></div>
     <div class="s-hint">Internet plans are sold in Mbit/s; 1 MB/s = 8 Mbit/s.</div></div>
+  <div class="f"><span class="lbl">Sizes in</span>
+    <div class="seg" id="sizes" role="group" aria-label="Size unit"><button data-s="kb">KB, MB, GB</button><button data-s="kib">KiB, MiB, GiB</button></div>
+    <div class="s-hint">The same amounts, 1,024 bytes to a KB; KiB is how qBittorrent writes it. The data cap stays in GB as providers count them.</div></div>
   <div class="f"><label for="datefmt">Dates and times</label><select id="datefmt"></select></div>
   <div class="f"><span class="lbl">Cards</span><div><button class="btn" id="open-customize">Rearrange or hide cards…</button></div></div>
   <div id="srv-off" class="note" hidden>The service's own settings can only be changed on the computer qbt-stats runs on.</div>
@@ -912,8 +919,12 @@ const LANG_PARAM = (() => { try { return new URLSearchParams(location.search).ge
 let LOCALE = (() => { try { const l = LANG_PARAM; return l ? [Intl.getCanonicalLocales(l)[0]] : pickLocale(DATE_FMT); } catch { return pickLocale(DATE_FMT); } })();
 setHour();
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+// Sizes: counted in 1,024s either way; KiB, MiB … (like qBittorrent) if the settings say so (per browser)
+let SIZES_IEC = false;
+try { SIZES_IEC = localStorage.getItem("qbt-stats-sizes") === "kib"; } catch {}
+const MB_NAME = () => SIZES_IEC ? "MiB" : "MB";
 function bytes(n) {
-  n = n || 0; const u = ["B","KB","MB","GB","TB","PB"]; let i = 0;
+  n = n || 0; const u = SIZES_IEC ? ["B", "KiB", "MiB", "GiB", "TiB", "PiB"] : ["B", "KB", "MB", "GB", "TB", "PB"]; let i = 0;
   while (Math.abs(n) >= 1024 && i < u.length - 1) { n /= 1024; i++; }
   return (i === 0 ? Math.round(n) : n.toFixed(Math.abs(n) < 10 ? 2 : Math.abs(n) < 100 ? 1 : 0)) + " " + u[i];
 }
@@ -994,7 +1005,7 @@ const instById = id => INST.list.find(x => x.id === +id);
 const curInst = () => st.i || (INST.list.length > 1 ? "all" : "1");
 const multiInst = () => INST.list.length > 1;
 {
-  const VIEWED = /^\/api\/(stats|series|live|speed|dimsearch|fame|torrent|country|isp|ispinfo)\b/, f0 = window.fetch.bind(window);
+  const VIEWED = /^\/api\/(stats|series|live|speed|dimsearch|fame|torrent|country|isp|ispinfo|share-limits)\b/, f0 = window.fetch.bind(window);
   window.fetch = (u, o) => {
     if (typeof u === "string" && st.i && VIEWED.test(u) && !/[?&]i=/.test(u) && !(o && o.method && o.method !== "GET"))
       u += (u.includes("?") ? "&" : "?") + "i=" + encodeURIComponent(st.i);
@@ -1845,12 +1856,20 @@ function torrentAge(t, now = new Date()) {
 const cake = t => { const y = EMOJI && torrentAge(t); if (!y) return "";
   const text = `${y === 1 ? "1 year" : y + " years"} old today! Added on ${new Date(t.added_on * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "long", year: "numeric" })}. Happy birthday 🎉`;
   return `<button type="button" class="info cake" data-info="${esc(text)}" aria-label="Torrent birthday: ${esc(text)}">🎂</button>`; };
-// Emoji mode: what a torrent is, from its category (e.g. radarr, tv-sonarr, lidarr) or else its name
-const TT = { tv: ["📺", "TV show"], movie: ["🎬", "Movie"], music: ["🎵", "Music"], audiobook: ["🎧", "Audiobook"], book: ["📖", "Book"],
-  game: ["🎮", "Game"], anime: ["🍥", "Anime"], linux: ["🐧", "Linux"], software: ["💿", "Software"] };
-const TT_VIDEO = /\b(2160p|1080p|720p|576p|480p|4K|UHD|Blu ?Ray|BDRip|BRRip|WEB ?DL|WEB ?Rip|WEB|HDTV|DVD ?Rip|DVDs?|REMUX|x26[45]|H ?26[45]|HEVC|AVC|XviD|DivX|mkv|mp4|avi)\b/i;
+// Emoji mode: what a torrent is. Chosen by you (right-click or long press a torrent, or its details), for the torrent
+// or its whole category (the torrent's own choice wins); else guessed from its category (radarr, tv-sonarr …) or name
+const TT = { tv: ["📺", "TV show"], movie: ["🎬", "Movie"], music: ["🎵", "Music"], audiobook: ["🎧", "Audiobook"],
+  podcast: ["🎙", "Podcast"], book: ["📖", "Book"], game: ["🎮", "Game"], anime: ["🍥", "Anime"], linux: ["🐧", "Linux"],
+  software: ["💿", "Software"], photo: ["📷", "Photos"] };
 function torrentType(t) {
+  const e = (data && data.emoji) || {}, k = (e.torrents || {})[t.hash] || (e.cats || {})[t.cat || ""];
+  return k && TT[k] ? TT[k] : autoType(t);
+}
+const TT_VIDEO = /\b(2160p|1080p|720p|576p|480p|4K|UHD|Blu ?Ray|BDRip|BRRip|WEB ?DL|WEB ?Rip|WEB|HDTV|DVD ?Rip|DVDs?|REMUX|x26[45]|H ?26[45]|HEVC|AVC|XviD|DivX|mkv|mp4|avi)\b/i;
+function autoType(t) {
   const c = (t.cat || "").toLowerCase(), raw = t.name || "", n = raw.replace(/[._\-\[\](){}+]+/g, " ");
+  if (/podcast/.test(c)) return TT.podcast;
+  if (/photo|picture|image/.test(c)) return TT.photo;
   if (/sonarr|\btv\b|series|\bshows?\b/.test(c)) return TT.tv;
   if (/radarr|movie|film/.test(c)) return TT.movie;
   if (/audiobook/.test(c)) return TT.audiobook;
@@ -1860,6 +1879,7 @@ function torrentType(t) {
   if (/anime/.test(c)) return TT.anime;
   if (/software|\bapps?\b|programs?/.test(c)) return TT.software;
   if (/\baudiobook|\bm4b\b|\bunabridged\b/i.test(n)) return TT.audiobook;
+  if (/\bpodcasts?\b/i.test(n)) return TT.podcast;
   if (/\b(ubuntu|kubuntu|xubuntu|debian|fedora|archlinux|arch linux|linux ?mint|manjaro|kali|opensuse|centos|rocky|almalinux|pop os|elementary ?os|raspios|endeavouros|zorin|nixos|gentoo|slackware|tails)\b/i.test(n)) return TT.linux;
   if (/^\s*\[?(SubsPlease|Erai raws|HorribleSubs|Judas|ASW|EMBER|Anime Time|SSA)\b/i.test(n) || /\bBatch\b/i.test(n)) return TT.anime;
   if (/\bS\d{1,2}( ?E\d{1,3})?\b|\bSeasons? ?\d|\bTV Series\b|\bComplete (Series|Season)|\b\d{1,2}x\d{2}\b/i.test(n) ||
@@ -1872,6 +1892,53 @@ function torrentType(t) {
   return null;
 }
 const typeEmoji = t => { const k = EMOJI && torrentType(t.cat !== undefined ? t : (tByHash(t.hash) || t)); return k ? emo(k[0], k[1]) : ""; };
+
+// The emoji picker: for one torrent or for its whole category; "Automatic" goes back to the guess
+function emojiDialog(hash) {
+  const t = tByHash(hash);
+  if (!t) return;
+  const e = (data && data.emoji) || { torrents: {}, cats: {} }, cat = t.cat || "";
+  const own = e.torrents[hash], ofCat = cat && e.cats[cat], auto = autoType(t);
+  const kinds = Object.entries(TT).map(([k, [em, name]]) =>
+    `<button type="button" class="btn emo-pick${(own || ofCat) === k ? " primary" : ""}" data-kind="${k}" title="${name}">` +
+    `${em}<span class="sub">${name}</span></button>`).join("");
+  dialog(`<form method="dialog">
+    <h2>Emoji for this torrent</h2>
+    <p class="sub" style="margin:-4px 0 10px">${esc(t.name)}</p>
+    <div class="emo-grid">${kinds}
+      <button type="button" class="btn emo-pick${own || ofCat ? "" : " primary"}" data-kind="" title="Guessed from the category and name">` +
+      `${auto ? auto[0] : "∅"}<span class="sub">Automatic</span></button></div>
+    ${cat ? `<label style="display:block;margin-top:14px"><input type="checkbox" name="cat"${!own && ofCat ? " checked" : ""}>` +
+      ` For every torrent in <b>${esc(cat)}</b></label>
+    <p class="sub">A torrent's own choice wins over its category's.</p>` : ""}
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button></div></form>`, () => {});
+  $$("#dlg .emo-pick").forEach(b => b.onclick = async () => {
+    const box = $("#dlg [name=cat]"), forCat = !!box && box.checked, kind = b.dataset.kind || null;
+    $("#dlg").close();
+    try {
+      let r = await post("/api/emoji", forCat ? { cat, kind } : { hash, kind });
+      // choosing for the category takes back this torrent's own choice, so the category's shows
+      if (forCat && e.torrents[hash]) r = await post("/api/emoji", { hash, kind: null });
+      data.emoji = r.emoji; render();
+      if (st.d === "t:" + hash) openDetail(st.d, true);
+    } catch (err) { toast("Not saved: " + err.message, null, true); }
+  });
+}
+
+// Opening the picker: right-click a torrent's name, or press and hold it on a phone (emoji mode only)
+document.addEventListener("contextmenu", e => {
+  const a = EMOJI && e.target.closest('[data-open^="t:"]');
+  if (a) { e.preventDefault(); emojiDialog(a.dataset.open.slice(2)); }
+});
+let holdTimer = null, held = false;
+document.addEventListener("touchstart", e => {
+  const a = EMOJI && e.target.closest('[data-open^="t:"]');
+  held = false;
+  if (a) holdTimer = setTimeout(() => { held = true; emojiDialog(a.dataset.open.slice(2)); }, 550);
+}, { passive: true });
+["touchend", "touchmove", "touchcancel"].forEach(ev => document.addEventListener(ev, () => clearTimeout(holdTimer), { passive: true }));
+// after a long press, the finger's lift must not also open the torrent's details
+document.addEventListener("click", e => { if (held) { held = false; e.preventDefault(); e.stopPropagation(); } }, true);
 // Emoji mode, after a torrent's name: 🐘 the biggest, 🎯 reached its ratio goal, 🧟 uploading again after a year of silence
 let bigHash = null, bigOf = null;
 function torrentEmoji(t) {
@@ -1900,7 +1967,7 @@ function renderGoals(ts) {
   const done = withGoal.filter(t => (t.ratio ?? 0) >= goalOf(t)).sort((a, b) => b.size - a.size);
   const todo = withGoal.filter(t => (t.ratio ?? 0) < goalOf(t)).sort((a, b) => (b.ratio ?? 0) / goalOf(b) - (a.ratio ?? 0) / goalOf(a));
   const free = done.reduce((a, t) => a + t.size, 0);
-  $("#goal-sum").textContent = `${num(done.length)} of ${num(withGoal.length)} reached`;
+  $("#goal-sum").textContent = `${num(done.length)} of ${num(withGoal.length)} reached` + (data.goal_limits ? " · qBittorrent's limits follow them" : "");
   const prog = t => { const p = Math.min(1, (t.ratio ?? 0) / goalOf(t)); return [`<span class="prog"><i style="width:${(p * 100).toFixed(0)}%"></i></span>${Math.round(p * 100)}%`, p]; };
   $("#goal-body").innerHTML =
     (done.length ? `<h3 style="margin:10px 0 4px">Reached their goal <span class="sub">${bytes(free)} you could free by removing them</span></h3>` +
@@ -1914,8 +1981,12 @@ $("#goal-edit").onclick = () => {
   if (!f.hidden) { f.hidden = true; return; }
   f.innerHTML = `<div class="goal-grid"><span><b>All torrents</b> <span class="sub">(unless their category has its own)</span></span><input type="number" min="0" step="0.1" data-cat="" value="${g.default || ""}" placeholder="none">` +
     (data.categories || []).map(c => `<span>${esc(c)}</span><input type="number" min="0" step="0.1" data-cat="${esc(c)}" value="${g.cats[c] ?? ""}" placeholder="like all">`).join("") +
-    `</div><button class="btn primary small" id="goal-save">Save goals</button> <span class="sub">Empty = no goal. You get a notification when torrents reach theirs.</span>`;
+    `</div><button class="btn primary small" id="goal-save">Save goals</button> <span class="sub">Empty = no goal. You get a notification when torrents reach theirs.</span>` +
+    `<label class="chk" style="margin-top:12px"><input type="checkbox" id="goal-limits"${data.goal_limits ? " checked" : ""}>` +
+    `<span>Use my ratio goals as qBittorrent's limit<span class="sub">Each torrent's goal becomes its share limit in qBittorrent,` +
+    ` which then stops or removes it there, as set in qBittorrent. Off unless you turn it on.</span></span></label>`;
   f.hidden = false;
+  $("#goal-limits").onchange = e => goalLimitsDialog(e.target.checked, e.target);
   $("#goal-save").onclick = async () => {
     const goals = { default: 0, cats: {} };
     $$("#goal-form input").forEach(i => { const v = parseFloat(i.value); if (i.dataset.cat === "") goals.default = v || 0; else if (v > 0) goals.cats[i.dataset.cat] = v; });
@@ -2468,10 +2539,11 @@ function drawTorrent(j) {
   const TS = { 0: "Disabled", 1: "Not contacted", 2: "Working", 3: "Updating", 4: "Not working" };
   $("#dr-body").innerHTML = `
     <div class="kicker">Torrent</div><h1>${typeEmoji({ ...t, cat: t.category ?? "" })}${esc(t.name)}${cake(t)}</h1>
-    <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}</div>
+    <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}${EMOJI ? `<a class="badge" href="#" data-emoji="${esc(t.hash)}" title="Choose this torrent's emoji">Emoji…</a>` : ""}</div>
     <div class="acts act-only" data-hash="${esc(t.hash)}">
       <button class="btn" data-dact="${isStopped(state) ? "start" : "stop"}">${isStopped(state) ? "Resume" : "Pause"}</button>
       <button class="btn" data-dact="limit" data-lim="${lim || 0}">Upload limit: ${lim > 0 ? speed(lim) : "none"}…</button>
+      <button class="btn" data-dact="share" data-ratio="${L ? L.ratio_limit ?? -2 : -2}">Share limit: ${limitText(L ? L.ratio_limit ?? -2 : -2)}…</button>
       <button class="btn danger" data-dact="delete">Remove…</button>
     </div>
     <section class="card"><div class="mini-tiles">
@@ -2511,6 +2583,19 @@ function drawTorrent(j) {
 }
 // "· #3 of 135 countries": where this country or provider stands in the period
 const rankText = (j, f) => { const r = j.ranks && j.ranks[f]; return r && r[0] ? ` · <b>#${num(r[0])}</b> of ${num(r[1])} ${j.cc ? "countries" : "providers"}` : ""; };
+// A country's top ISPs, sorted by upload, download or both (remembered per browser)
+const ISP_BY = [["up", "Uploaded to"], ["down", "Downloaded from"], ["both", "Both"]];
+let ispBy = "up";
+try { ispBy = localStorage.getItem("qbt-stats-isp-by") || "up"; } catch {}
+function drawCountryIsps(j) {
+  const by = j.totals.down && j.isp_by ? ispBy : "up";
+  const rows = ((j.isp_by || {})[by] || j.isp).map(r => ({ ...r, both: r.up + r.down }));
+  const total = j.totals[by === "both" ? "up" : by] + (by === "both" ? j.totals.down : 0);
+  // "Both": each bar shows its upload and download side by side
+  const split = r => `linear-gradient(90deg, var(--up) ${(r.up / (r.both || 1) * 100).toFixed(1)}%, var(--down) 0)`;
+  bars("#dr-isp", markDupIsps(rows), by, total, by === "down" ? "var(--down)" : "var(--up)", iName, bytes,
+    by === "both" ? { colorOf: split } : {});
+}
 function drawCountry(j) {
   const T = j.totals, kind = Object.fromEntries(j.kind.map(r => [r.key, r]));
   const share = k => T.up ? pct((kind[k] || {}).up || 0, T.up) : "–";
@@ -2525,14 +2610,21 @@ function drawCountry(j) {
     </div>
     <div class="legend barl"><span><i style="background:var(--up)"></i>Uploaded</span>${T.down ? `<span><i style="background:var(--down)"></i>Downloaded</span>` : ""}</div>
     <div class="chart" id="dr-chart"></div></section>
-    <section class="card"><h2>Top ISPs</h2><ul class="bars" id="dr-isp"></ul></section>
+    <section class="card"><div class="ctl"><h2 style="margin:0">Top ISPs</h2><span class="spacer"></span>${T.down ?
+      `<select class="fame-pick" id="dr-isp-by" aria-label="Top ISPs: sort by">${ISP_BY.map(([k, n]) =>
+        `<option value="${k}"${k === ispBy ? " selected" : ""}>${n}</option>`).join("")}</select>` : ""}</div>
+      <ul class="bars" id="dr-isp"></ul></section>
     <section class="card"><h2>Torrents they downloaded most</h2><div id="dr-t"></div></section>
     <section class="card"><h2>VPN or home connection?</h2><div id="dr-kind"></div></section>
     <section class="card"><h2>Peer software</h2><div id="dr-cl"></div></section>
     <section class="card"><h2>How peers were found</h2><div id="dr-src"></div></section>
 `;
   drawerChart(j, [{ k: "up", c: "var(--up)", n: "Uploaded" }, ...(T.down ? [{ k: "down", c: "var(--down)", n: "Downloaded" }] : [])]);
-  bars("#dr-isp", markDupIsps(j.isp), "up", j.isp.reduce((a, r) => a + r.up, 0), "var(--up)", iName);
+  drawCountryIsps(j);
+  if ($("#dr-isp-by")) $("#dr-isp-by").onchange = e => {
+    ispBy = e.target.value; try { localStorage.setItem("qbt-stats-isp-by", ispBy); } catch {}
+    drawCountryIsps(j);
+  };
   $("#dr-t").innerHTML = torrentList(j.torrents);
   const sum = rows => rows.reduce((a, r) => ({ up: a.up + r.up, down: a.down + r.down, conns: a.conns + r.conns }), { up: 0, down: 0, conns: 0 });
   breakdown("#dr-kind", j.kind, sum(j.kind), true, kindName, "Connection type");
@@ -2596,6 +2688,7 @@ async function runAction(action, hashes, extra = {}, quiet) {
       toast((action === "stop" ? "Paused " : "Resumed ") + n, () => runAction(back, hashes, {}, true).then(() => toast("Undone")));
     } else if (action === "delete") toast(`Removed ${n}` + (extra.delete_files ? " and deleted the files" : " (files kept on disk)"));
     else if (action === "set_up_limit") toast(extra.limit ? "Global upload limit set to " + speed(extra.limit) : "Global upload limit removed");
+    else if (action === "set_share_limit") toast(`Share limit of ${n}: ${limitText(extra.ratio)}`);
     else toast(extra.limit ? `Upload limit of ${speed(extra.limit)} set for ${n}` : `Upload limit removed for ${n}`);
   }
   if (data) {   // show the change at once; the next collection (every 30 s) confirms it
@@ -2646,13 +2739,75 @@ function limitDialog(hashes, current) {
     <h2>${what}</h2>
     ${!global && hashes.length === 1 ? `<p class="sub" style="margin:-4px 0 10px">${esc((tByHash(hashes[0]) || {}).name || "")}</p>` : ""}
     ${current != null ? `<p class="sub">Now: ${current > 0 ? speed(current) : "no limit"}</p>` : ""}
-    <label>Limit <input type="number" name="v" min="0" step="0.1" value="${current > 0 ? +(current / MB).toFixed(2) : ""}" placeholder="no limit" style="width:120px" autofocus> MB/s</label>
+    <label>Limit <input type="number" name="v" min="0" step="0.1" value="${current > 0 ? +(current / MB).toFixed(2) : ""}" placeholder="no limit" style="width:120px" autofocus> ${MB_NAME()}/s</label>
     <p class="sub">Leave it empty or 0 for no limit.${global ? " This caps all torrents together." : " This caps each torrent on its own; the global limit still applies."}</p>
     <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Set limit</button></div></form>`,
     d => {
       const limit = Math.max(0, Math.round((parseFloat(d.querySelector("[name=v]").value) || 0) * MB));
       global ? runAction("set_up_limit", [], { limit }) : runAction("set_torrent_up_limit", hashes, { limit });
     });
+}
+
+// Share limits: qBittorrent's own per-torrent ratio limit. -2 = like qBittorrent's global limit, -1 = none.
+// What happens at the limit is qBittorrent's global choice (Options → BitTorrent → Seeding limits).
+const limitText = v => v == null || v <= -2 ? "like global" : v === -1 || v < 0 ? "none" : (+v).toFixed(2);
+const SHARE_ACTION = { stop: "stops it", remove: "removes it from qBittorrent (the files stay)",
+  remove_files: "removes it and deletes its files", super_seed: "switches it to super seeding" };
+function shareAtLimit(g) {
+  const bad = g.action === "remove" || g.action === "remove_files";
+  return `<p class="sub">At its limit, qBittorrent <b${bad ? ' style="color:var(--danger)"' : ""}>${SHARE_ACTION[g.action] || "stops it"}</b>` +
+    ` (its setting under Options → BitTorrent → Seeding limits).</p>`;
+}
+async function shareDialog(hashes, current) {
+  let g;
+  // the global limit of the instance that has the (first) torrent
+  try { g = (await (await fetch("/api/share-limits?hash=" + encodeURIComponent(hashes[0]))).json()).global; } catch { g = null; }
+  if (!g) return toast("Couldn't ask qBittorrent for its limits.", null, true);
+  const one = hashes.length === 1, cur = current ?? -2;
+  dialog(`<form method="dialog">
+    <h2>${one ? "Share limit for this torrent" : `Share limit for ${plural(hashes.length, "torrent")}`}</h2>
+    ${one ? `<p class="sub" style="margin:-4px 0 10px">${esc((tByHash(hashes[0]) || {}).name || "")}</p>` : ""}
+    <label style="display:block"><input type="radio" name="k" value="-2"${cur <= -2 ? " checked" : ""}> Like qBittorrent's global limit
+      <span class="sub">(${g.enabled ? "ratio " + (+g.ratio).toFixed(2) : "none set"})</span></label>
+    <label style="display:block"><input type="radio" name="k" value="-1"${cur === -1 ? " checked" : ""}> No limit</label>
+    <label style="display:block"><input type="radio" name="k" value="r"${cur >= 0 ? " checked" : ""}> A ratio of
+      <input type="number" name="v" min="0" max="9998" step="0.1" value="${cur >= 0 ? +(+cur).toFixed(2) : 2}" style="width:90px"></label>
+    ${shareAtLimit(g)}
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Set limit</button></div></form>`,
+    d => {
+      const k = d.querySelector("[name=k]:checked").value;
+      const ratio = k === "r" ? Math.max(0, parseFloat(d.querySelector("[name=v]").value) || 0) : +k;
+      runAction("set_share_limit", hashes, { ratio });
+    });
+  $("#dlg [name=v]").onfocus = () => { $('#dlg [name=k][value="r"]').checked = true; };
+}
+// "Use my ratio goals as qBittorrent's limit": shows which torrents change before turning it on or off
+async function goalLimitsDialog(on, box) {
+  let r;
+  try { r = await (await fetch("/api/share-limits?goals=" + (on ? 1 : 0))).json(); } catch { r = null; }
+  if (!r || !r.global) { box.checked = !on; return toast("Couldn't ask qBittorrent for its limits.", null, true); }
+  const rows = r.changes, gs = r.globals && r.globals.length ? r.globals : [r.global];
+  // several instances: the switch is for all of them, and each does what its own setting says
+  const atLimits = gs.length > 1 && new Set(gs.map(g => g.action)).size > 1
+    ? gs.map(g => shareAtLimit(g).replace("At its limit, qBittorrent", `At its limit, ${esc(g.inst)}`)).join("")
+    : shareAtLimit(gs[0]);
+  dialog(`<form method="dialog">
+    <h2>${on ? "Use your ratio goals as qBittorrent's limits?" : "Give the limits back to qBittorrent?"}</h2>
+    <p class="sub">${on ? "Each torrent gets its goal as its share limit, also new ones later. Torrents with a limit of their own keep it."
+      : "The torrents this switch gave a limit go back to qBittorrent's global limit."}</p>
+    ${on ? atLimits : ""}
+    ${rows.length ? `<ul>${rows.slice(0, 12).map(c => `<li>${esc(c.name)} <span class="sub">${c.inst ? esc(c.inst) + ": " : ""}` +
+      `${limitText(c.from)} → ${limitText(c.to)}</span></li>`).join("")}` +
+      `${rows.length > 12 ? `<li class="sub">and ${num(rows.length - 12)} more</li>` : ""}</ul>` : `<p>No torrent changes now.</p>`}
+    <div class="row"><button type="button" class="btn" data-cancel>Cancel</button>` +
+    `<button class="btn primary">${on ? "Turn on" : "Turn off"}${rows.length ? ` (${plural(rows.length, "torrent")})` : ""}</button></div></form>`,
+    async () => {
+      try { const x = await post("/api/library", { goal_limits: on }); data.goal_limits = box.checked = x.goal_limits; renderGoals(torrents());
+        toast(on ? "qBittorrent's limits now follow your goals." : "The limits are back to qBittorrent's."); }
+      catch (e) { box.checked = !on; toast("Not saved: " + e.message, null, true); }
+    });
+  // closed without turning it on or off (Cancel, Esc): the box shows the switch as it is
+  $("#dlg").addEventListener("close", () => { box.checked = !!data.goal_limits; }, { once: true });
 }
 
 // =========================================================== CUSTOMIZABLE LAYOUT
@@ -2814,7 +2969,7 @@ function bars(sel, list, f, total, color, labelFn, fmt = bytes, o = {}) {
   if (!list.length) { el.innerHTML = `<li class="empty">${o.empty || "No data yet."}</li>`; return; }
   const max = o.max || list[0][f] || 1;
   el.innerHTML = list.map((c, i) => { const t = `${esc(c.name)}: ${fmt(c[f])}`; return `<li><span class="name" title="${t}">${o.ranked ? `<span class="rk">${num(c.rank || i + 1)}.</span>` : ""}${labelFn(c)}</span>
-    <span title="${t}"><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${color}"></div></span>
+    <span title="${t}"><div class="bar" style="width:${(c[f] / max * 100).toFixed(1)}%;background:${o.colorOf ? o.colorOf(c) : color}"></div></span>
     <span class="num"><strong>${fmt(c[f])}</strong> · ${pct(c[f], total)}</span></li>`; }).join("");
 }
 function breakdown(sel, rows, t, showConns, nameFn = r => esc(r.name), first = "", limit = 0) {
@@ -3104,6 +3259,8 @@ document.addEventListener("click", e => {
   if (more) { const t = more.previousElementSibling, k = tableKey(t); expanded.has(k) ? expanded.delete(k) : expanded.add(k); return applyLimit(t); }
   const open = e.target.closest("[data-open]");
   if (open) { e.preventDefault(); return openDetail(open.dataset.open); }
+  const pick = e.target.closest("[data-emoji]");
+  if (pick) { e.preventDefault(); return emojiDialog(pick.dataset.emoji); }
   const zm = e.target.closest("[data-zoom]");
   if (zm) {
     e.preventDefault();
@@ -3124,6 +3281,7 @@ document.addEventListener("click", e => {
     const hs = [...selected], a = ab.dataset.act;
     if (a === "clear") { selected.clear(); return updateActionBar(); }
     if (a === "limit") return limitDialog(hs);
+    if (a === "share") return shareDialog(hs);
     if (a === "delete") return removeDialog(hs);
     return runAction(a, hs);
   }
@@ -3131,6 +3289,7 @@ document.addEventListener("click", e => {
   if (da) {
     const h = da.closest("[data-hash]").dataset.hash, a = da.dataset.dact;
     if (a === "limit") return limitDialog([h], +da.dataset.lim);
+    if (a === "share") return shareDialog([h], +da.dataset.ratio);
     if (a === "delete") return removeDialog([h]);
     return runAction(a, [h]);
   }
@@ -3457,6 +3616,7 @@ $("#upd-check").onclick = () => checkUpdate(true);
 $("#ver").onclick = () => { if ($("#ver").classList.contains("new")) openSettings().then(() => { checkUpdate(false); $("#upd-out").scrollIntoView({ block: "center" }); }); };
 async function openSettings() {
   pressed("#units", "u", SPEED_BITS ? "bits" : "bytes");
+  pressed("#sizes", "s", SIZES_IEC ? "kib" : "kb"); $('#units [data-u="bytes"]').textContent = MB_NAME() + "/s";
   $("#upd-ver").textContent = "qbt-stats " + ((data && data.version) || "");
   $("#upd-out").textContent = "";
   if (data && data.update) checkUpdate(false);
@@ -3601,6 +3761,11 @@ $("#settings").addEventListener("change", e => { if (e.target.name === "s-login"
 onBtn("#units", d => {
   SPEED_BITS = d.u === "bits"; try { localStorage.setItem("qbt-stats-units", d.u); } catch {}
   pressed("#units", "u", d.u); if (data) render(); if (liveData) renderLive();
+});
+onBtn("#sizes", d => {
+  SIZES_IEC = d.s === "kib"; try { localStorage.setItem("qbt-stats-sizes", d.s); } catch {}
+  pressed("#sizes", "s", d.s); $('#units [data-u="bytes"]').textContent = MB_NAME() + "/s";
+  if (data) render(); if (liveData) { renderLive(); drawLiveChart(); } if (fame) drawFame(); if (st.d) openDetail(st.d, true);
 });
 $("#open-customize").onclick = () => { $("#settings").close(); setCustomizing(true); scrollTo({ top: 0, behavior: "smooth" }); };
 $("#s-test").onclick = async () => {
