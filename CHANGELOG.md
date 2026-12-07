@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### New
+
+These are also in 0.5.2, and work with several qBittorrents too.
+
+- **Choose a torrent's emoji** in emoji mode (also in 0.5.2): right-click a torrent's name (press and hold on a phone), or *Emoji…* in its details, and pick 📺 🎬 🎵 🎧 🎙 📖 🎮 🍥 🐧 💿 📷 or *Automatic*. ([#17](https://github.com/Mrgabriel88/qbt-stats/issues/17))
+  - *For every torrent in …* chooses for a whole category, e.g. 🎬 for all of *radarr*. A torrent's own choice wins over its category's, in every instance.
+  - Kept in the data folder (`library.json`), so every device shows the same. Devices that can only look may change it too: it only changes how the page looks.
+  - New: 🎙 podcasts and 📷 photos, also guessed from the category.
+- **Share limits from qbt-stats** (also in 0.5.2): *Share limit…* next to *Upload limit…*, for selected torrents and in a torrent's details. Choose qBittorrent's global limit, no limit, or a ratio of your own. The dialog says what qBittorrent does when a torrent reaches it (stop it, remove it, or remove it with its files), as set in that torrent's qBittorrent.
+- **Ratio goals as qBittorrent's limits** (also in 0.5.2): in *Set goals…*, *Use my ratio goals as qBittorrent's limit* gives each torrent its goal as its share limit, also new torrents later, in every qBittorrent. Off unless you turn it on, and turning it on or off first lists the torrents that change. Limits you set yourself, here or in qBittorrent, stay as they are; turning it off gives the others back to qBittorrent's global limit.
+- **A country's top ISPs, by upload, download or both** (also in 0.5.2): in a country's details, a menu next to *Top ISPs* sorts them like the Hall of Fame's lists. *Both* shows each provider's upload and download side by side in its bar. The choice is kept per browser.
+- **Sizes in KiB, MiB, GiB** like qBittorrent, if you like (also in 0.5.2): *Settings → Display → Sizes in*. The same amounts, only named differently; KB, MB, GB stays the default. The data cap stays in GB as providers count them.
+
 ### Changed
 
 - **The code is split into modules**: `qbt_stats.py` still starts qbt-stats and lists every setting, and the service itself is now in the `qbtstats/` folder, one module per job (recording, database, the combined view, updates, the signature check, the web server …). Nothing changes in how it works or how it's installed; updating from 0.5.1 and 0.6.0-beta.1 is tested.
