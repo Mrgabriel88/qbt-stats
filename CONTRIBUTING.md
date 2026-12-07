@@ -13,6 +13,17 @@ Thanks for helping! This page covers how to run it, test it, and get a change in
 
 Small, focused pull requests are easiest to review. For bigger ideas, open an issue first so we can talk about them.
 
+### Commit messages
+
+Start the first line with the part you changed, then what changed:
+
+- `updates.py: delete stale .pyc files after an install or rollback`
+- `dashboard: no axis labels over the disk space card`
+- `install.py: …`, `tests: …`, `docs: …`
+
+GitHub shows only this first line, next to the files and folders it touched.
+Make it say where to look; explain the why in the lines below it.
+
 ## The code
 
 | File | What it is |
