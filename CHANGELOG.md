@@ -2,10 +2,19 @@
 
 ## Unreleased
 
+Several qBittorrents in one dashboard, and everything from 0.5.2. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.2 works on the same data.
+
+> **Several qBittorrents is still new.** It has been tested on macOS, Linux (ARM64 and x86-64) and Docker, with test setups rather than many real ones, so it's marked *beta* in the app. With one qBittorrent, nothing changes. If you add a seedbox or a NAS, please tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
+
 ### New
 
-These are also in 0.5.2, and work with several qBittorrents too.
-
+- **Several qBittorrents in one dashboard** (beta), such as your computer and a seedbox or a NAS: choose *＋ Add qBittorrent…* in the picker at the top. ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6))
+  - *All* adds them up: totals, charts, the map, peers, the Library and the Hall of Fame. Each one can also be looked at on its own.
+  - Each records into its own file next to `stats.db`, which stays as it is. Up to 10 at the same time.
+  - Logins: none, user name and password, or an API key, also behind a reverse proxy with a path and its own password. A wrong password is tried only once, so qBittorrent doesn't ban you.
+  - Rename an instance right in the header, and give it a colour. Removing one keeps its statistics in *All*; deleting them asks for its name first, and moves the file to `deleted/` instead of erasing it.
+  - A seedbox's free disk space comes from qBittorrent itself.
+  - Pausing, limits and removing go to the qBittorrent that has the torrent. Ratio goals, share limits and chosen emoji count for all of them.
 - **Choose a torrent's emoji** in emoji mode (also in 0.5.2): right-click a torrent's name (press and hold on a phone), or *Emoji…* in its details, and pick 📺 🎬 🎵 🎧 🎙 📖 🎮 🍥 🐧 💿 📷 or *Automatic*. ([#17](https://github.com/Mrgabriel88/qbt-stats/issues/17))
   - *For every torrent in …* chooses for a whole category, e.g. 🎬 for all of *radarr*. A torrent's own choice wins over its category's, in every instance.
   - Kept in the data folder (`library.json`), so every device shows the same. Devices that can only look may change it too: it only changes how the page looks.
@@ -14,10 +23,20 @@ These are also in 0.5.2, and work with several qBittorrents too.
 - **Ratio goals as qBittorrent's limits** (also in 0.5.2): in *Set goals…*, *Use my ratio goals as qBittorrent's limit* gives each torrent its goal as its share limit, also new torrents later, in every qBittorrent. Off unless you turn it on, and turning it on or off first lists the torrents that change. Limits you set yourself, here or in qBittorrent, stay as they are; turning it off gives the others back to qBittorrent's global limit.
 - **A country's top ISPs, by upload, download or both** (also in 0.5.2): in a country's details, a menu next to *Top ISPs* sorts them like the Hall of Fame's lists. *Both* shows each provider's upload and download side by side in its bar. The choice is kept per browser.
 - **Sizes in KiB, MiB, GiB** like qBittorrent, if you like (also in 0.5.2): *Settings → Display → Sizes in*. The same amounts, only named differently; KB, MB, GB stays the default. The data cap stays in GB as providers count them.
+- **Your router's names work** (also in 0.5.2): other devices can open the dashboard by the computer's name without an ending, or with `.lan`, `.home`, `.home.arpa`, `.internal` or `.localdomain`, not only `.local`. Other names, such as a reverse proxy's, can be added in the settings (*Other names*, or `QBT_STATS_HOSTS`).
 
 ### Changed
 
 - **The code is split into modules**: `qbt_stats.py` still starts qbt-stats and lists every setting, and the service itself is now in the `qbtstats/` folder, one module per job (recording, database, the combined view, updates, the signature check, the web server …). Nothing changes in how it works or how it's installed; updating from 0.5.1 and 0.6.0-beta.1 is tested.
+- **A copy of the statistics before a new version**: the first time a new version series starts (0.6, 0.7 …), `stats.db` is copied to the `update` folder first, also when updating with git, Docker or Homebrew.
+- **Fewer requests while qBittorrent is away** (also in 0.5.2): the speed check, normally every 1.5 seconds, waits longer each time qBittorrent doesn't answer (5, 10, 30, then 60 seconds), and is back to normal as soon as it answers.
+- **Easier to read release notes** (also in 0.5.2) in *Settings → Updates*: what's new comes as **New**, **Changed** and **Fixed** lists, one line per change, and a click opens its details. Long lists show the first 5 with *Show more*.
+- **Trend arrows in emoji mode** (also in 0.5.2): ↗️, ↘️ and ➡️ instead of ▲ and ▼ for the comparisons with the period before.
+- **README**: troubleshooting, what's stored and for how long, and settings for slow hardware.
+
+### Fixed
+
+- **Long release notes were cut off** after 4,000 characters in the settings; they're now shown in full.
 
 ## 0.6.0-beta.1
 
