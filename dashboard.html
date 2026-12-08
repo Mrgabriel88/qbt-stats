@@ -3820,7 +3820,7 @@ function renderInst() {
     live.map(x => opt(x.id, x.name + (x.recording && !x.ok ? "  ⚠" : ""))).join("") +
     (past.length ? `<optgroup label="Past instances">${past.map(x => opt(x.id, x.name)).join("")}</optgroup>` : "") +
     (INST.can_manage ? `<optgroup label="──────────">` +
-      (L.length < INST.max ? opt("add", "＋ Add qBittorrent…") : "") + (multiInst() ? opt("manage", "Manage instances…") : "") + `</optgroup>` : "");
+      (L.length < INST.max ? opt("add", "＋ Add qBittorrent… (beta)") : "") + (multiInst() ? opt("manage", "Manage instances…") : "") + `</optgroup>` : "");
   const x = instById(cur), dot = $("#inst-dot");
   dot.style.background = cur === "all" ? `conic-gradient(${L.map((y, k) => `${y.color} ${k / L.length * 360}deg ${(k + 1) / L.length * 360}deg`).join(",")})` : x ? x.color : "";
   dot.classList.toggle("bad", cur === "all" ? L.some(y => y.recording && !y.ok) : !!(x && x.recording && !x.ok));
@@ -3867,8 +3867,10 @@ const PROBE_TEXT = {
 };
 function instForm(edit) {
   const d = $("#dlg"), x = edit || {};
-  d.innerHTML = `<h2>${edit ? "Change how qbt-stats reaches " + esc(x.name) : "Add a qBittorrent"}</h2>
+  d.innerHTML = `<h2>${edit ? "Change how qbt-stats reaches " + esc(x.name) : `Add a qBittorrent <span class="upd-beta">beta</span>`}</h2>
     <p class="note">${edit ? "" : "Another qBittorrent to record, such as a seedbox or one on your NAS. Its statistics are kept in a file of their own; <b>All</b> at the top adds everything up."}</p>
+    ${edit ? "" : `<p class="note">Several qBittorrents is still new and tested with few real setups. Your first one's statistics stay as they are.
+      Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</p>`}
     <div class="if-grid">
       ${edit ? "" : `<label for="if-name">Name</label><input type="text" id="if-name" maxlength="40" placeholder="e.g. Seedbox">`}
       <label for="if-url">Web UI address</label><input type="url" id="if-url" spellcheck="false" autocomplete="off" placeholder="https://box.example.com/qbittorrent" value="${esc(x.url || "")}">
@@ -3938,7 +3940,7 @@ function manageInstances() {
       <div class="im-del" hidden>Type <b>${esc(x.name)}</b> to delete its statistics for good: they no longer count in All. <input type="text" class="im-confirm" autocomplete="off" spellcheck="false" style="width:140px"><button class="btn small danger" data-im="delete-now">Delete</button></div>
     </div>`;
   const draw = () => {
-    d.innerHTML = `<h2>qBittorrent instances</h2>
+    d.innerHTML = `<h2>qBittorrent instances <span class="upd-beta">beta</span></h2>
       <p class="note">Up to ${INST.max}, including removed ones that still have statistics. The first one is set up under <b>qBittorrent</b> in the settings.</p>
       ${INST.list.map(row).join("")}
       <div class="row">${INST.list.length < INST.max ? '<button class="btn" id="im-add">＋ Add qBittorrent…</button>' : ""}<button class="btn primary" id="im-close">Done</button></div>`;
