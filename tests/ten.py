@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from harness import App, check, close, fake_qbt, finish  # noqa: E402
+from harness import App, check, fake_qbt, finish  # noqa: E402
 
 FAKES = range(18200, 18211)   # ten, plus one for the eleventh
 for n, port in enumerate(FAKES):
@@ -23,14 +23,18 @@ inst = app.get("/api/instances")["instances"]
 check("all ten record", len(inst) == 10 and all(i.get("recording") and i.get("ok") for i in inst),
       [(i["id"], i.get("recording"), i.get("ok"), i.get("error")) for i in inst])
 
+# They keep recording while we read, and upload only grows: All read before the ten and All read after them
+# must take the sum of the ten between them (a little room for rounding).
+up = lambda r: sum(t.get("up") or 0 for t in r["torrents"])
+before = up(app.get("/api/stats?period=day&i=all"))
 S = {i: app.get(f"/api/stats?period=day&i={i}") for i in range(1, 11)}
 t0 = time.time()
 S["all"] = app.get("/api/stats?period=day&i=all")
 took = time.time() - t0
-up = lambda r: sum(t.get("up") or 0 for t in r["torrents"])
 parts = [up(S[i]) for i in range(1, 11)]
+after = up(S["all"])
 check("each of them recorded traffic", all(p > 0 for p in parts), parts)
-check("All = the sum of the ten", close(up(S["all"]), sum(parts), 0.05), (up(S["all"]), sum(parts)))
+check("All = the sum of the ten", before * 0.99 <= sum(parts) <= after * 1.01, (before, sum(parts), after))
 check("All lists every torrent", len(S["all"]["torrents"]) == sum(len(S[i]["torrents"]) for i in range(1, 11)))
 check(f"All for the day answers quickly ({took:.2f} s)", took < 5, took)
 for p in ("/api/stats?period=all", "/api/stats?period=week", "/api/fame", "/api/speed?span=86400", "/api/speed?span=300",
