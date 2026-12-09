@@ -32,6 +32,7 @@ Several qBittorrents in one dashboard, and everything from 0.5.2. The first time
 - **Fewer requests while qBittorrent is away** (also in 0.5.2): the speed check, normally every 1.5 seconds, waits longer each time qBittorrent doesn't answer (5, 10, 30, then 60 seconds), and is back to normal as soon as it answers.
 - **Easier to read release notes** (also in 0.5.2) in *Settings → Updates*: what's new comes as **New**, **Changed** and **Fixed** lists, one line per change, and a click opens its details. Long lists show the first 5 with *Show more*.
 - **Trend arrows in emoji mode** (also in 0.5.2): ↗️, ↘️ and ➡️ instead of ▲ and ▼ for the comparisons with the period before.
+- **Busiest times is always filled in**: for periods shorter than a week (such as 24 h), it shows all recorded time instead of black blocks, and its subtitle says so. The rest of the page still follows the period.
 - **README**: troubleshooting, what's stored and for how long, and settings for slow hardware.
 
 ### Fixed
