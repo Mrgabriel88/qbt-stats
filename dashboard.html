@@ -223,6 +223,8 @@ details.if-more summary { cursor: pointer; color: var(--text-secondary); }
 @media (max-width: 600px) { .if-grid { grid-template-columns: 1fr; } .if-grid .s-hint { grid-column: 1; } .inst { max-width: 180px; } #inst-sel { max-width: 120px; } }
 .ver.new { color: #fff; background: var(--up); border-color: var(--up); cursor: pointer; }
 .upd-out { font-size: 13px; line-height: 1.5; }
+.s-limited { margin: 4px 0 10px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; color: var(--text-secondary); background: color-mix(in srgb, var(--violet) 10%, transparent); }
+.s-limited b { color: var(--text-primary); }
 .upd-beta { font-size: 11px; font-weight: 600; padding: 1px 6px; border-radius: 6px; border: 1px solid currentColor; color: var(--text-secondary); vertical-align: 1px; }
 .upd-now { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin: 8px 0 6px; }
 .upd-now .sub { flex: 1; min-width: 220px; }
@@ -831,12 +833,13 @@ body.readonly .act-only { display: none !important; }
     <div class="f" data-for="user"><label for="s-user">User name</label><input type="text" id="s-user" autocomplete="off" spellcheck="false"></div>
     <div class="f" data-for="user"><label for="s-pass">Password</label><input type="password" id="s-pass" autocomplete="new-password"></div>
     <div class="f"><span></span><div><button class="btn" id="s-test">Test connection</button> <span class="test-out" id="s-test-out" role="status"></span></div></div>
-    <h3>Several qBittorrents <span class="upd-beta" style="text-transform:none;letter-spacing:0">beta</span></h3>
-    <div class="f"><span class="lbl">More qBittorrents</span>
+    <h3>qBittorrent instances <span class="upd-beta" style="text-transform:none;letter-spacing:0">beta</span></h3>
+    <div class="s-limited"><b>Limited testing.</b> Several qBittorrent instances is still new: it has been tested on macOS,
+      Linux and Docker, with test setups rather than many real ones. With one instance, nothing changes.
+      Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</div>
+    <div class="f"><span class="lbl">More instances</span>
       <div><button class="btn" id="s-inst">Add or manage…</button>
-      <div class="s-hint">Record several qBittorrents in one dashboard, one at a time or together in All.
-        This is still new: it has been tested on macOS, Linux and Docker, with test setups rather than many real ones.
-        With one qBittorrent, nothing changes. Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</div></div></div>
+      <div class="s-hint">Record several qBittorrent instances in one dashboard, one at a time or together in All.</div></div></div>
     <h3>qbt-stats</h3>
     <div class="f"><label for="s-port">Port</label><input type="number" id="s-port" min="1024" max="65535" style="max-width:120px"></div>
     <label class="chk"><input type="checkbox" id="s-lan"><span>Other devices at home may open it<span class="sub">Phones and tablets on your Wi-Fi can look, but not pause, limit or remove torrents.</span></span></label>
@@ -3387,16 +3390,16 @@ function welcome() {
 }
 $("#welcome-ok").onclick = () => { try { localStorage.setItem("qbt-stats-welcomed", "1"); } catch {} welcome(); };
 
-// ---- first start of 0.6: several qBittorrents is new, and tested on few real setups
+// ---- first start of 0.6: several qBittorrent instances is new, and tested on few real setups
 function intro06() {
   if (!data || !/^0\.6\./.test(data.version || "") || document.querySelector("dialog[open]")) return;
   try { if (localStorage.getItem("qbt-stats-intro-0.6")) return; localStorage.setItem("qbt-stats-intro-0.6", "1"); } catch { return; }
   const d = $("#dlg");
-  d.innerHTML = `<h2>New in 0.6: several qBittorrents <span class="upd-beta">beta</span></h2>
-    <p>qbt-stats can now record several qBittorrents in one dashboard. See them one at a time,
+  d.innerHTML = `<h2>New in 0.6: several qBittorrent instances <span class="upd-beta">beta</span></h2>
+    <p>qbt-stats can now record several qBittorrent instances in one dashboard. See them one at a time,
       or together in <b>All</b>. Add one with <b>＋ Add qBittorrent…</b> in the menu at the top.</p>
     <p class="note">This is still new: it has been tested on macOS, Linux and Docker, with test setups
-      rather than many real ones. With one qBittorrent, nothing changes.
+      rather than many real ones. With one instance, nothing changes.
       Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</p>
     <div class="row">${INST.can_manage ? '<button class="btn" id="i6-add">Add a qBittorrent…</button>' : ""}
       <button class="btn primary" id="i6-ok">Got it</button></div>`;
@@ -3851,7 +3854,7 @@ function renderInst() {
   dot.style.background = cur === "all" ? `conic-gradient(${L.map((y, k) => `${y.color} ${k / L.length * 360}deg ${(k + 1) / L.length * 360}deg`).join(",")})` : x ? x.color : "";
   dot.classList.toggle("bad", cur === "all" ? L.some(y => y.recording && !y.ok) : !!(x && x.recording && !x.ok));
   dot.title = cur === "all" ? L.filter(y => y.recording && !y.ok).map(y => y.name + " has a problem").join("\n") : x && x.recording && !x.ok ? (x.error || "qBittorrent doesn't answer") : "";
-  box.title = cur === "all" ? "All your qBittorrents together" : x ? x.name + (x.removed ? " (removed: no longer recording)" : "") : "";
+  box.title = cur === "all" ? "All your qBittorrent instances together" : x ? x.name + (x.removed ? " (removed: no longer recording)" : "") : "";
   $("#inst-edit").hidden = !(INST.can_manage && x);
   document.title = multiInst() ? `${TITLE0} · ${cur === "all" ? "All" : x ? x.name : ""}` : TITLE0;
 }
@@ -3895,7 +3898,7 @@ function instForm(edit) {
   const d = $("#dlg"), x = edit || {};
   d.innerHTML = `<h2>${edit ? "Change how qbt-stats reaches " + esc(x.name) : `Add a qBittorrent <span class="upd-beta">beta</span>`}</h2>
     <p class="note">${edit ? "" : "Another qBittorrent to record, such as a seedbox or one on your NAS. Its statistics are kept in a file of their own; <b>All</b> at the top adds everything up."}</p>
-    ${edit ? "" : `<p class="note">Several qBittorrents is still new and tested with few real setups. Your first one's statistics stay as they are.
+    ${edit ? "" : `<p class="note">Several qBittorrent instances is still new and tested with few real setups. Your first one's statistics stay as they are.
       Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</p>`}
     <div class="if-grid">
       ${edit ? "" : `<label for="if-name">Name</label><input type="text" id="if-name" maxlength="40" placeholder="e.g. Seedbox">`}
