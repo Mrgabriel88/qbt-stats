@@ -16,4 +16,4 @@ Modules, roughly in the order data flows through them:
 config, qbittorrent, instances, view and database only use the modules before them; the others may use each
 other, but only inside functions (module.name), so the order they load in doesn't matter.
 """
-__version__ = "0.6.0-beta.1"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step
+__version__ = "0.6.0"   # keep .claude-plugin/plugin.json and CHANGELOG.md in step

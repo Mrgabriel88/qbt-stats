@@ -22,7 +22,7 @@ from harness import ROOT, App, check, copy_db, demo_data, finish, tmpdir  # noqa
 
 VOLATILE = {"now", "qbt_started", "update", "last_ok", "qbt_error", "can_act", "can_configure", "version", "end", "speed",
             "start", "by_instance", "inst"}
-# Answers this version adds (0.5.2's features, until 0.5.2 is the last release): new may have them, old needn't.
+# Answers 0.6.0 adds (until 0.6.0 is the last release): new may have them, old needn't.
 ADDED = {"emoji", "goal_limits", "heatmap_all"}
 PATHS = ["/api/stats?period=day", "/api/stats?period=week", "/api/stats?period=month", "/api/stats?period=all",
          "/api/stats?period=month&f=cat:Linux", "/api/fame", "/api/fame?p=all",
