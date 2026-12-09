@@ -831,6 +831,12 @@ body.readonly .act-only { display: none !important; }
     <div class="f" data-for="user"><label for="s-user">User name</label><input type="text" id="s-user" autocomplete="off" spellcheck="false"></div>
     <div class="f" data-for="user"><label for="s-pass">Password</label><input type="password" id="s-pass" autocomplete="new-password"></div>
     <div class="f"><span></span><div><button class="btn" id="s-test">Test connection</button> <span class="test-out" id="s-test-out" role="status"></span></div></div>
+    <h3>Several qBittorrents <span class="upd-beta" style="text-transform:none;letter-spacing:0">beta</span></h3>
+    <div class="f"><span class="lbl">More qBittorrents</span>
+      <div><button class="btn" id="s-inst">Add or manage…</button>
+      <div class="s-hint">Record several qBittorrents in one dashboard, one at a time or together in All.
+        This is still new: it has been tested on macOS, Linux and Docker, with test setups rather than many real ones.
+        With one qBittorrent, nothing changes. Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</div></div></div>
     <h3>qbt-stats</h3>
     <div class="f"><label for="s-port">Port</label><input type="number" id="s-port" min="1024" max="65535" style="max-width:120px"></div>
     <label class="chk"><input type="checkbox" id="s-lan"><span>Other devices at home may open it<span class="sub">Phones and tablets on your Wi-Fi can look, but not pause, limit or remove torrents.</span></span></label>
@@ -1081,7 +1087,7 @@ const canAct = () => !data || data.can_act !== false;   // false when opened fro
 const canConfigure = () => canAct() || !!(data && data.can_configure);   // settings: from other devices only if allowed
 function render() {
   const d = data, stale = d.now - d.last_ok > 300;
-  welcome(); filterDot();
+  welcome(); filterDot(); intro06();
   if (d.version) {
     const v = $("#ver"); v.classList.toggle("new", !!d.update);
     v.textContent = d.update ? `v${d.version.replace(/\.0$/, "")} · update available` : "v" + d.version.replace(/\.0$/, "");
@@ -3381,6 +3387,24 @@ function welcome() {
 }
 $("#welcome-ok").onclick = () => { try { localStorage.setItem("qbt-stats-welcomed", "1"); } catch {} welcome(); };
 
+// ---- first start of 0.6: several qBittorrents is new, and tested on few real setups
+function intro06() {
+  if (!data || !/^0\.6\./.test(data.version || "") || document.querySelector("dialog[open]")) return;
+  try { if (localStorage.getItem("qbt-stats-intro-0.6")) return; localStorage.setItem("qbt-stats-intro-0.6", "1"); } catch { return; }
+  const d = $("#dlg");
+  d.innerHTML = `<h2>New in 0.6: several qBittorrents <span class="upd-beta">beta</span></h2>
+    <p>qbt-stats can now record several qBittorrents in one dashboard. See them one at a time,
+      or together in <b>All</b>. Add one with <b>＋ Add qBittorrent…</b> in the menu at the top.</p>
+    <p class="note">This is still new: it has been tested on macOS, Linux and Docker, with test setups
+      rather than many real ones. With one qBittorrent, nothing changes.
+      Something odd? Tell us in the <a href="https://github.com/Mrgabriel88/qbt-stats/issues/14" target="_blank" rel="noopener">feedback thread</a>.</p>
+    <div class="row">${INST.can_manage ? '<button class="btn" id="i6-add">Add a qBittorrent…</button>' : ""}
+      <button class="btn primary" id="i6-ok">Got it</button></div>`;
+  $("#i6-ok").onclick = () => d.close();
+  if ($("#i6-add")) $("#i6-add").onclick = () => { d.close(); renderInst(); instForm(); };
+  d.showModal();
+}
+
 // ---- settings
 let srvSettings = null;
 const loginKind = () => (document.querySelector('[name="s-login"]:checked') || {}).value || "none";
@@ -3623,6 +3647,7 @@ async function openSettings() {
   else fetch("/api/update/status").then(r => r.ok ? r.json() : null).then(st => { if (st && st.last) showUpdate({ install: st }); }).catch(() => {});   // how the last in-app update went
   fillDateFormats();
   $("#srv").hidden = $("#srv-upd").hidden = $("#set-save").hidden = true; $("#srv-off").hidden = canConfigure();
+  $("#s-inst").hidden = !INST.can_manage;
   $("#settings").showModal();
   if (!canConfigure()) return;
   try {
@@ -3757,6 +3782,7 @@ async function adoptList() {
   catch (e) { toast("Not changed: " + e.message, null, true); }
 }
 $("#set-cancel").onclick = () => $("#settings").close();
+$("#s-inst").onclick = () => { $("#settings").close(); renderInst(); multiInst() ? manageInstances() : instForm(); };
 $("#settings").addEventListener("change", e => { if (e.target.name === "s-login") showLoginFields(); });
 onBtn("#units", d => {
   SPEED_BITS = d.u === "bits"; try { localStorage.setItem("qbt-stats-units", d.u); } catch {}

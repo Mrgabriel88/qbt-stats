@@ -15,6 +15,7 @@ Several qBittorrents in one dashboard, and everything from 0.5.2. The first time
   - Rename an instance right in the header, and give it a colour. Removing one keeps its statistics in *All*; deleting them asks for its name first, and moves the file to `deleted/` instead of erasing it.
   - A seedbox's free disk space comes from qBittorrent itself.
   - Pausing, limits and removing go to the qBittorrent that has the torrent. Ratio goals, share limits and chosen emoji count for all of them.
+  - Since it has been tested on few real setups, the first start of 0.6 says so once, and *Settings → Several qBittorrents* says it too, with *Add or manage…* and the feedback thread.
 - **Choose a torrent's emoji** in emoji mode (also in 0.5.2): right-click a torrent's name (press and hold on a phone), or *Emoji…* in its details, and pick 📺 🎬 🎵 🎧 🎙 📖 🎮 🍥 🐧 💿 📷 or *Automatic*. ([#17](https://github.com/Mrgabriel88/qbt-stats/issues/17))
   - *For every torrent in …* chooses for a whole category, e.g. 🎬 for all of *radarr*. A torrent's own choice wins over its category's, in every instance.
   - Kept in the data folder (`library.json`), so every device shows the same. Devices that can only look may change it too: it only changes how the page looks.
