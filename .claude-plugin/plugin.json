@@ -1,6 +1,6 @@
 {
   "name": "qbt-stats",
-  "version": "0.6.0-beta.1",
+  "version": "0.6.0",
   "description": "Installs, updates and troubleshoots qbt-stats, a local qBittorrent statistics dashboard (macOS, Linux, Windows, Docker)",
   "author": { "name": "Mrgabriel88" },
   "homepage": "https://github.com/Mrgabriel88/qbt-stats",
