@@ -591,7 +591,7 @@ body.readonly .act-only { display: none !important; }
       <div class="records" id="records"></div>
     </section>
     <section class="card" data-card="ov-heat" data-title="Busiest times">
-      <h2><span class="lbl-e" data-e="🏋️‍♀️"></span>Busiest times <span class="sub">(average upload per hour, by weekday and hour of your local time)</span></h2>
+      <h2><span class="lbl-e" data-e="🏋️‍♀️"></span>Busiest times <span class="sub" id="heat-sub"></span></h2>
       <div id="heatmap"></div>
     </section>
     <section class="card half" data-card="ov-cat" data-title="By category"><h2><span class="lbl-e" data-e="🗂️"></span>By category <span class="sub">(click one to filter the page)</span></h2><div id="cat-table" class="grp-t"></div></section>
@@ -1368,6 +1368,8 @@ function groupTables() {
 
 function heatmap() {
   const cells = data.heatmap, el = $("#heatmap");
+  $("#heat-sub").textContent = "(average upload per hour, by weekday and hour of your local time" +
+    (data.heatmap_all ? "; all recorded time, as the period is under a week)" : ")");
   if (!cells.length) { el.innerHTML = `<div class="empty">No data yet.</div>`; return; }
   const m = {}; let max = 0;
   cells.forEach(c => { m[c.wd + "-" + c.h] = c; max = Math.max(max, c.up / c.hours); });
