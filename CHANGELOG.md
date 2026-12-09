@@ -2,19 +2,20 @@
 
 ## Unreleased
 
-Several qBittorrents in one dashboard, and everything from 0.5.2. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.2 works on the same data.
+Several qBittorrent instances in one dashboard, and everything from 0.5.2. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.2 works on the same data.
 
-> **Several qBittorrents is still new.** It has been tested on macOS, Linux (ARM64 and x86-64) and Docker, with test setups rather than many real ones, so it's marked *beta* in the app. With one qBittorrent, nothing changes. If you add a seedbox or a NAS, please tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
+> **Several qBittorrent instances is still new.** It has been tested on macOS, Linux (ARM64 and x86-64) and Docker, with test setups rather than many real ones, so it's marked *beta* in the app. With one qBittorrent, nothing changes. If you add a seedbox or a NAS, please tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
 
 ### New
 
-- **Several qBittorrents in one dashboard** (beta), such as your computer and a seedbox or a NAS: choose *＋ Add qBittorrent…* in the picker at the top. ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6))
+- **Several qBittorrent instances in one dashboard** (beta), such as your computer and a seedbox or a NAS: choose *＋ Add qBittorrent…* in the picker at the top. ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6))
   - *All* adds them up: totals, charts, the map, peers, the Library and the Hall of Fame. Each one can also be looked at on its own.
   - Each records into its own file next to `stats.db`, which stays as it is. Up to 10 at the same time.
   - Logins: none, user name and password, or an API key, also behind a reverse proxy with a path and its own password. A wrong password is tried only once, so qBittorrent doesn't ban you.
   - Rename an instance right in the header, and give it a colour. Removing one keeps its statistics in *All*; deleting them asks for its name first, and moves the file to `deleted/` instead of erasing it.
   - A seedbox's free disk space comes from qBittorrent itself.
   - Pausing, limits and removing go to the qBittorrent that has the torrent. Ratio goals, share limits and chosen emoji count for all of them.
+  - Since it has been tested on few real setups, the first start of 0.6 says so once, and *Settings → qBittorrent instances* says it too, with *Add or manage…* and the feedback thread.
 - **Choose a torrent's emoji** in emoji mode (also in 0.5.2): right-click a torrent's name (press and hold on a phone), or *Emoji…* in its details, and pick 📺 🎬 🎵 🎧 🎙 📖 🎮 🍥 🐧 💿 📷 or *Automatic*. ([#17](https://github.com/Mrgabriel88/qbt-stats/issues/17))
   - *For every torrent in …* chooses for a whole category, e.g. 🎬 for all of *radarr*. A torrent's own choice wins over its category's, in every instance.
   - Kept in the data folder (`library.json`), so every device shows the same. Devices that can only look may change it too: it only changes how the page looks.
