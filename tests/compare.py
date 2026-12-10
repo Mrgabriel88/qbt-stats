@@ -22,6 +22,8 @@ from harness import ROOT, App, check, copy_db, demo_data, finish, tmpdir  # noqa
 
 VOLATILE = {"now", "qbt_started", "update", "last_ok", "qbt_error", "can_act", "can_configure", "version", "end", "speed",
             "start", "by_instance", "inst"}
+# Answers 0.6.0 adds (until 0.6.0 is the last release): new may have them, old needn't.
+ADDED = {"emoji", "goal_limits", "heatmap_all"}
 PATHS = ["/api/stats?period=day", "/api/stats?period=week", "/api/stats?period=month", "/api/stats?period=all",
          "/api/stats?period=month&f=cat:Linux", "/api/fame", "/api/fame?p=all",
          "/api/speed?span=86400", "/api/speed?span=2592000", "/api/speed?span=31536000",
@@ -56,6 +58,10 @@ def diff(a, b, path=""):
         return f"{path}: {type(a).__name__} vs {type(b).__name__}"
     if isinstance(a, dict):
         for k in sorted(set(a) | set(b)):
+            if k not in a and k in ADDED:
+                continue
+            if k == "heatmap" and b.get("heatmap_all"):
+                continue   # under a week, new shows all recorded time (as period=all, which is compared)
             if k not in a or k not in b:
                 return f"{path}.{k}: only in {'new' if k in b else 'old'}"
             d = diff(a[k], b[k], f"{path}.{k}")

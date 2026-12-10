@@ -61,7 +61,7 @@ Details for each option follow [below](#install).
 - **Peak speeds** are measured every 1.5 seconds and stored to the exact minute.
 - **Notifications** (optional): a weekly summary every Monday, a warning before the download disk fills up, and an alert when qBittorrent can't be reached or has no connection for 15 minutes, or is firewalled for an hour.
 - **Read-only access from other devices at home**, such as a phone or tablet. Only the computer running qBittorrent can change anything, unless you turn on *…and change these settings* in the settings: then other devices at home can change the settings and blocking too (`QBT_STATS_REMOTE_SETTINGS=1`). Pausing, limiting and removing torrents stays on that computer either way.
-- **Several qBittorrents** (beta, 0.6.0-beta.1), such as your computer and a seedbox: *＋ Add qBittorrent…* in the picker at the top. *All* adds them up, and each can be looked at on its own. Up to 10.
+- **Several qBittorrent instances** (beta), such as your computer and a seedbox: *＋ Add qBittorrent…* in the picker at the top. *All* adds them up, and each can be looked at on its own. Up to 10. Still new: it has been tested with test setups on macOS, Linux and Docker, but not yet with many real seedboxes and NAS. Please tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
 - **Ratio goals** per category, with progress in the Library and a notification when torrents reach theirs.
 - **Your trackers**: ratio and buffer for the trackers you follow, private ones by default.
 - **Data cap**: set a monthly limit in the settings, and a card on the Overview shows what's used and where the month is heading, with warnings at 80% and 100%.
@@ -286,8 +286,8 @@ Everything is in the data folder (see the table under [From source](#from-source
 | File | What's in it |
 |---|---|
 | `stats.db` | all statistics, in one SQLite file: usually a few MB, a few tens of MB after years with many torrents |
-| `stats-2.db`, `stats-3.db`, … and `instances.json` | with several qBittorrents: each added one's statistics, and their addresses and logins (readable only by you) |
-| `deleted/` | the statistics of qBittorrents you deleted, kept here until you remove the folder yourself |
+| `stats-2.db`, `stats-3.db`, … and `instances.json` | with several qBittorrent instances: each added one's statistics, and their addresses and logins (readable only by you) |
+| `deleted/` | the statistics of qBittorrent instances you deleted, kept here until you remove the folder yourself |
 | `settings.json` | your settings and the qBittorrent login, readable only by you |
 | `asn.db`, `vpn-ipv4.txt`, `datacenter-ipv4.txt` | the offline ISP and VPN lists, refreshed weekly |
 | `update/` | the previous version, kept by *Update now* so it can go back if the new one doesn't start |
@@ -360,7 +360,7 @@ Then open http://localhost:8897. All torrents in it are freely shareable files, 
 
 Planned, roughly in this order. 👍 an issue to show it matters to you.
 
-- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)): an *All* view that adds them up, and each one on its own. Up to 10 at the same time, the most the database library Python uses can open together. Your existing statistics stay as they are. **In beta now** (0.6.0-beta.1): turn on *Get beta versions* in the settings to try it, and tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
+- **Several qBittorrent instances in one dashboard**, such as a home computer and a seedbox, and maybe other BitTorrent apps too ([#6](https://github.com/Mrgabriel88/qbt-stats/issues/6)): an *All* view that adds them up, and each one on its own. Up to 10 at the same time, the most the database library Python uses can open together. Your existing statistics stay as they are. **In 0.6.0, marked beta**: tell us how it goes in the [feedback thread](https://github.com/Mrgabriel88/qbt-stats/issues/14).
 - **Share limits**: set qBittorrent's ratio limit per torrent, or from your ratio goals per category ([#7](https://github.com/Mrgabriel88/qbt-stats/issues/7)).
 - **Notifications on your phone** through ntfy, Telegram or Discord: alerts, data cap warnings and the weekly summary when you're away from the computer.
 - **Search as a filter for the whole dashboard**: type part of a name, and the charts, totals, map and Hall of Fame show only the matching torrents, like choosing a category does today. Pick one torrent, and every tab follows it: its live speed and peers, its countries on the map, its providers and apps, its best days.

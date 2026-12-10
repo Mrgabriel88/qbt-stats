@@ -272,11 +272,14 @@ def stats(q):
         "limit_now": cur[0] if cur else 0, "series": sp}
 
     # -- busiest times (weekday x hour, local time) ------------------------------------------------------
+    # a weekday x hour average needs a week: shorter periods use all recorded time
+    out["heatmap_all"] = r.span < 7 * 86400
+    HM = [0, now] if out["heatmap_all"] else H
     out["heatmap"] = [dict(x) for x in con.execute(
         "SELECT CAST(strftime('%w', hour, 'unixepoch', 'localtime') AS INTEGER) wd, "
         "CAST(strftime('%H', hour, 'unixepoch', 'localtime') AS INTEGER) h, SUM(up) up, SUM(down) down, "
         f"COUNT(DISTINCT hour) hours FROM torrent_hour WHERE hour >= ? AND hour <= ?{fsql} GROUP BY wd, h",
-        H + fargs)]
+        HM + fargs)]
 
     # -- trackers ----------------------------------------------------------------------------------------
     hist = {x["host"]: dict(x) for x in con.execute(
@@ -345,7 +348,8 @@ def stats(q):
         "WHERE (SELECT MAX(hour) FROM torrent_hour WHERE hash = r.hash AND up > 0 AND hour < r.first) < r.first - 365 * 86400",
         (wk,))]
     lib = library.read_library()
-    out["goals"], out["followed"] = lib["goals"], lib["trackers"]
+    out["goals"], out["followed"], out["emoji"] = lib["goals"], lib["trackers"], lib["emoji"]
+    out["goal_limits"] = lib["goal_limits"]
     con.close()
     return out
 

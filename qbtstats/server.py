@@ -149,7 +149,9 @@ class Handler(BaseHTTPRequestHandler):
             routes = {"/api/stats": lambda: queries.stats(q), "/api/torrent": lambda: details.torrent_detail(q, view.torrent_client(q.get("hash", ""))),
                       "/api/country": lambda: details.country_detail(q), "/api/isp": lambda: details.isp_detail(q),
                       "/api/live": lambda: details.live(), "/api/speed": lambda: queries.speed_history(q), "/api/series": lambda: queries.chart_series(q), "/api/ispinfo": lambda: details.isp_info(q), "/api/dimsearch": lambda: queries.dim_search(q), "/api/update": lambda: updates.check_release(60 if q.get("force") else 3600), "/api/update/status": updates.update_status, "/api/fame": lambda: fame.hall_of_fame(q),
-                      "/api/version": lambda: {"version": __version__}}
+                      "/api/version": lambda: {"version": __version__},
+                      # qBittorrent's global ratio limit; with goals=1 or 0 what the goals switch would change
+                      "/api/share-limits": lambda: library.share_preview(q)}
             if u.path not in routes:
                 return self.send(404, "text/plain", b"not found")
             res = routes[u.path]()
@@ -178,8 +180,13 @@ class Handler(BaseHTTPRequestHandler):
         # other websites can't send without the browser asking this server first (which it never allows).
         origin = self.headers.get("Origin")
         local = self.is_local()
-        allowed = self.can_configure() if self.path in ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library",
-                                                        "/api/update/install") or self.path in INSTANCE_ROUTES else local
+        configure = ("/api/settings/test", "/api/settings", "/api/blocks", "/api/library", "/api/update/install")
+        if self.path in configure or self.path in INSTANCE_ROUTES:
+            allowed = self.can_configure()
+        elif self.path == "/api/emoji":   # emoji: only the look, like reading
+            allowed = self.host_ok()
+        else:
+            allowed = local
         if (not allowed or self.headers.get("X-QBT-Stats") != "1"
                 or (origin and urllib.parse.urlparse(origin).netloc != self.headers.get("Host"))):
             return self.send(403, "text/plain", b"forbidden")
@@ -200,6 +207,8 @@ class Handler(BaseHTTPRequestHandler):
                 res = blocking.block_change(body, SERVER_QBT)
             elif self.path == "/api/library":
                 res = library.library_change(body)
+            elif self.path == "/api/emoji":
+                res = library.emoji_change(body)
             elif self.path == "/api/update/install":
                 res = updates.start_update()
             elif self.path in INSTANCE_ROUTES:

@@ -1,4 +1,4 @@
-"""Several qBittorrents: the instances list, adding, changing, removing and deleting them."""
+"""Several qBittorrent instances: the instances list, adding, changing, removing and deleting them."""
 
 import ipaddress
 import json
