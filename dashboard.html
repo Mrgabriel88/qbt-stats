@@ -248,6 +248,7 @@ details.if-more summary { cursor: pointer; color: var(--text-secondary); }
 .upd-out .notes { margin: 6px 0; padding: 8px 10px; background: var(--surface-2, rgba(127,127,127,.08)); border-radius: 6px; font-size: 12px; max-height: 160px; overflow: auto; white-space: pre-wrap; }
 /* release notes: the changelog's New / Changed / Fixed as short lists; each item's details open on a click */
 .rn { margin: 10px 0 12px; border: 1px solid var(--border); border-radius: 10px; padding: 4px 12px 10px; max-height: 52vh; overflow: auto; }
+.rn-intro { margin: 6px 0 0; font-size: 12.5px; }
 .rn-call { margin: 10px 0 2px; padding: 8px 10px; border-radius: 8px; font-size: 12.5px; background: color-mix(in srgb, var(--violet) 10%, transparent); }
 .rn-sec h4 { display: flex; align-items: center; gap: 8px; margin: 12px 0 4px; font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .rn-tag { --c: var(--text-secondary); padding: 2px 8px; border-radius: 999px; font-size: 11.5px; letter-spacing: .02em;
@@ -3547,7 +3548,7 @@ function splitHead(t) {
   return [t, ""];
 }
 function releaseNotes(md) {
-  const secs = [], calls = [];
+  const secs = [], calls = [], intro = [];
   let sec = null, item = null;
   for (const line of String(md || "").replace(/\r/g, "").split("\n")) {
     let m;
@@ -3555,13 +3556,14 @@ function releaseNotes(md) {
     if ((m = line.match(/^#{2,4}\s+(.+)/))) { sec = { title: m[1].trim(), items: [] }; secs.push(sec); item = null; continue; }
     if (/^Released\s/.test(line) || !line.trim()) continue;
     if ((m = line.match(/^>\s?(.*)/))) { calls.push(m[1]); continue; }
+    if (!sec && !/^\s*[-*]\s/.test(line)) { intro.push(line.trim()); continue; }   // the paragraph before the lists
     if (!sec) { sec = { title: "", items: [] }; secs.push(sec); }
     if ((m = line.match(/^[-*]\s+(.*)/))) { item = { text: m[1], sub: [], more: [] }; sec.items.push(item); }
     else if ((m = line.match(/^\s+(?:[-*]|(\d+)\.)\s+(.*)/)) && item) item.sub.push({ n: !!m[1], t: m[2] });
     else if (item) item.more.push(line.trim());
     else { item = { text: line.trim(), sub: [], more: [] }; sec.items.push(item); }
   }
-  if (!secs.some(x => x.items.length)) return md ? `<div class="notes">${esc(md)}</div>` : "";
+  if (!secs.some(x => x.items.length) && !intro.length) return md ? `<div class="notes">${esc(md)}</div>` : "";
   const SHOW = 5, kind = t => /^new|^added/i.test(t) ? "new" : /^chang|^improv/i.test(t) ? "changed" : /^fix/i.test(t) ? "fixed" : "";
   const li = it => {
     const [head, body] = splitHead(it.text), sub = it.sub, list = sub.length ? `<${sub[0].n ? "ol" : "ul"}>${sub.map(x => `<li>${mdInline(x.t)}</li>`).join("")}</${sub[0].n ? "ol" : "ul"}>` : "";
@@ -3569,7 +3571,7 @@ function releaseNotes(md) {
     return text ? `<li><details><summary><span>${mdInline(head)}</span></summary><div class="rn-body">${text}</div></details></li>`
       : `<li><div class="rn-plain"><span>${mdInline(head)}</span></div></li>`;
   };
-  return `<div class="rn">` + calls.map(c => `<div class="rn-call">${mdInline(c)}</div>`).join("") +
+  return `<div class="rn">` + intro.map(p => `<p class="rn-intro">${mdInline(p)}</p>`).join("") + calls.map(c => `<div class="rn-call">${mdInline(c)}</div>`).join("") +
     secs.filter(x => x.items.length).map((x, si) => `<section class="rn-sec ${kind(x.title)}">` +
       (x.title ? `<h4><span class="rn-tag">${esc(x.title)}</span>${x.items.length}</h4>` : "") +
       `<ul>${x.items.slice(0, SHOW).map(li).join("")}` +

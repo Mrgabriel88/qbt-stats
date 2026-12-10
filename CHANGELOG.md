@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.
+
 ## 0.6.0
 
 Several qBittorrent instances in one dashboard, your own emoji for each torrent, share limits from qbt-stats, sizes in KiB and more. The first time it starts, it keeps a copy of your statistics as they were (in the `update` folder of the data folder), and going back to 0.5.1 works on the same data.
