@@ -3,7 +3,7 @@
 1. Every release from 0.1.0 on (taken from its git tag) records from a pretend qBittorrent for a while, at the
    same time, each into its own data folder.
 2. This version starts on each folder: no errors, every view answers, the upload totals are unchanged, and a copy
-   of stats.db from before is kept in update/.
+   of stats.db from before is kept in update/ (for an older series only: 0.6.0 → 0.6.1 needs none).
 3. The last release starts on the same folder again (going back after trying the beta): no errors, same totals.
    With a second instance added in this version, the last release just ignores it, and this version still has it
    when it comes back.
@@ -21,6 +21,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 from harness import ROOT, App, check, demo_data, fake_qbt, finish, q, tmpdir, close  # noqa: E402
+
+sys.path.insert(0, str(ROOT))
+from qbtstats import __version__  # noqa: E402
+
+# qbt-stats keeps a copy of stats.db only when a new series (0.6, 0.7 …) starts on older statistics,
+# so a release of this version's own series (0.6.0 for 0.6.1) gets none
+series = lambda v: ".".join(v.lstrip("v").split("-")[0].split(".")[:2])
+copies_for = lambda t: 0 if series(t) == series(__version__) else 1
 
 FAKE = 18170
 PORT = 18171   # each release records on the next port up; this version and the last release check on 18190, 18191
@@ -94,8 +102,11 @@ for t in tags:
     finally:
         app.stop()
     copies = list((data / "update").glob("stats-before-*.db"))
-    check(f"{t} → this version: a copy from before is kept", len(copies) == 1 and uploaded(copies[0]) == before[t],
-          copies)
+    if copies_for(t):
+        check(f"{t} → this version: a copy from before is kept", len(copies) == 1 and uploaded(copies[0]) == before[t],
+              copies)
+    else:
+        check(f"{t} → this version: same series, no copy needed", not copies, copies)
     check(f"{t} → this version: the database still has its traffic", uploaded(data / "stats.db") == before[t])
 
 # 3. back to the last release, with a second instance added in this version
@@ -119,7 +130,7 @@ try:
     check("and forward again: the second instance is still there", len(again.get("/api/instances")["instances"]) == 2)
     check("  ... and the totals are unchanged", close(api_total(again, "&i=1"), before[last], 1e-9))
     copies = list((data / "update").glob("stats-before-*.db"))
-    check("  ... no second copy made", len(copies) == 1, copies)
+    check("  ... no second copy made", len(copies) == copies_for(last), copies)
 finally:
     again.stop()
 finish()
