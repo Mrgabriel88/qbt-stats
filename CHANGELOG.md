@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### New
+
+- **More about each ISP**: its ⓘ card has links to bgp.tools, PeeringDB and Hurricane Electric, which show more about the network. Nothing is looked up until you click one.
+- **Notes for 50 more ISPs**, such as AT&T, BT, Orange, Telia, China Telecom, Cloudflare and Google: a sentence on who they are, at the bottom of the ⓘ card.
+
 ### Fixed
 
 - **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.

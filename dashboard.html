@@ -509,6 +509,7 @@ body.customizing [data-card].is-hidden { display: block; opacity: .45; }
 .tip .ii .k { text-align: center; }
 .tip .ii-note { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
 .tip .ii-full { margin-top: 6px; color: var(--text-secondary); font-size: 11px; }
+.tip .ii a.lnk { color: var(--up); }
 body.readonly .act-only { display: none !important; }
 [hidden] { display: none !important; }
 @media (max-width: 860px) { .tiles, .tiles.t3 { grid-template-columns: 1fr 1fr; } .grid2, .records { grid-template-columns: 1fr; }
@@ -1720,6 +1721,9 @@ function ispInfoHtml(asn) {
       (j.torrents ? `, on ${plural(j.torrents, "torrent")}` : "") + (j.rank ? ` · #${num(j.rank)} of ${num(j.of)} networks` : "")) : "") +
     (j.first_seen ? row("🕑", "First seen " + new Date(j.first_seen * 1000).toLocaleDateString(LOCALE, { day: "numeric", month: "short", year: "numeric" })) : "") +
     (j.blocked ? row("⛔", "Blocked in your settings") : "") +
+    row("🔎", "More about it: " + [["bgp.tools", `https://bgp.tools/as/${j.asn}`], ["PeeringDB", `https://www.peeringdb.com/asn/${j.asn}`],
+      ["Hurricane Electric", `https://bgp.he.net/AS${j.asn}`]].map(([t, u]) =>
+      `<a class="lnk" href="${esc(u)}" target="_blank" rel="noopener noreferrer">${t}</a>`).join(" · ")) +
     `</div>` + (j.note ? `<div class="ii-note">${esc(j.note)}</div>` : "") +
     (shortIsp(j.name) !== j.name ? `<div class="ii-full">Registered as “${esc(j.name)}”</div>` : "");
 }
