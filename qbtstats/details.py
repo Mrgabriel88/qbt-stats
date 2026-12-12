@@ -163,7 +163,7 @@ ISP_NOTES = [
     # Europe
     (r"telenet bv", "Telenet, a Belgian cable internet provider."),
     (r"liberty global", "Liberty Global, owner of cable networks in several European countries (Telenet, Sunrise, Virgin Media O2)."),
-    (r"digi spain|rcs ?& ?rds", "Digi, a low-cost Romanian provider that also runs a network in Spain."),
+    (r"digi (romania|spain)|rcs ?& ?rds", "Digi, a low-cost Romanian provider known for fast fiber; it also runs a network in Spain."),
     (r"orange polska", "Orange Polska, Poland's largest telecom company."),
     (r"\bnetia\b", "Netia, a Polish internet provider."),
     (r"magyar telekom", "Magyar Telekom, Hungary's largest telecom company."),
