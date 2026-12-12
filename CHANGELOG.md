@@ -9,6 +9,7 @@
 
 ### Fixed
 
+- **Links in an ⓘ card** (such as an app's download page) can be clicked and tapped, also on an iPad. Before, the click went through the card to what was underneath.
 - **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.
 
 ## 0.6.0

@@ -505,6 +505,7 @@ body.customizing [data-card].is-hidden { display: block; opacity: .45; }
 .info.cake { border: 0; width: auto; height: auto; font: 15px/1 system-ui, sans-serif; cursor: pointer; vertical-align: 0; }
 .info.cake:hover, .info.cake.on { transform: scale(1.2); }
 .tip.wide { white-space: normal; max-width: 330px; line-height: 1.45; }
+.tip.pinned { pointer-events: auto; }   /* an ⓘ opened with a click or a tap: its links can be clicked */
 .tip .ii { display: grid; grid-template-columns: 18px 1fr; gap: 3px 6px; margin-top: 6px; }
 .tip .ii .k { text-align: center; }
 .tip .ii-note { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--border); }
@@ -982,7 +983,7 @@ const tip = $("#tip");
 function showTip(e, html, wide) {
   const host = (e.target && e.target.closest && e.target.closest("dialog[open]")) || document.body;
   if (tip.parentNode !== host) host.appendChild(tip);
-  tip.classList.toggle("wide", !!wide);
+  tip.classList.toggle("wide", !!wide); tip.classList.remove("pinned");
   tip.innerHTML = html; tip.style.display = "block";
   const vv = window.visualViewport, sx = scrollX, sy = scrollY;
   const view = vv ? { l: vv.pageLeft, t: vv.pageTop, w: vv.width, h: vv.height } : { l: sx, t: sy, w: innerWidth, h: innerHeight };
@@ -997,7 +998,7 @@ function showTip(e, html, wide) {
   tip.style.left = (x - sx - box.left + (inDlg ? host.scrollLeft - host.clientLeft : 0)) + "px";
   tip.style.top = (y - sy - box.top + (inDlg ? host.scrollTop - host.clientTop : 0)) + "px";
 }
-const hideTip = () => tip.style.display = "none";
+const hideTip = () => { tip.style.display = "none"; tip.classList.remove("pinned"); };
 
 // ---- state (kept in the address, so reloads and bookmarks keep the view)
 const DEF = { tab: "overview", p: "week", f: "", m: "up", dd: "90", q: "", from: "", to: "", d: "", u: "day", fy: "all", lw: "300", i: "" };
@@ -3253,9 +3254,10 @@ let infoOpen = null;
 const infoText = b => b.dataset.info || (b.dataset.infoRef === "unknown" ? UNKNOWN_INFO : "");
 function showInfo(b) {
   const r = b.getBoundingClientRect(), at = { clientX: r.left, clientY: r.bottom, target: b };
-  if (b.dataset.client && CLIENTS[b.dataset.client]) return showTip(at, clientInfoHtml(b.dataset.client), true);
-  if (b.dataset.isp) { const a = b.dataset.isp; if (!(a in ispInfos)) loadIspInfo(a, b); return showTip(at, ispInfoHtml(a), true); }
-  showTip(at, esc(infoText(b)), true);
+  if (b.dataset.client && CLIENTS[b.dataset.client]) showTip(at, clientInfoHtml(b.dataset.client), true);
+  else if (b.dataset.isp) { const a = b.dataset.isp; if (!(a in ispInfos)) loadIspInfo(a, b); showTip(at, ispInfoHtml(a), true); }
+  else showTip(at, esc(infoText(b)), true);
+  tip.classList.toggle("pinned", infoOpen === b);
 }
 document.addEventListener("mouseover", e => { const b = e.target.closest(".info"); if (b && !infoOpen) showInfo(b); });
 // a panel or list scrolling by itself (not the page) would leave the tip behind: close it
@@ -3266,7 +3268,7 @@ document.addEventListener("click", e => {
   const ib = e.target.closest(".info");
   if (ib) { e.preventDefault(); e.stopPropagation(); if (infoOpen === ib) { infoOpen = null; ib.classList.remove("on"); hideTip(); }
     else { infoOpen?.classList.remove("on"); infoOpen = ib; ib.classList.add("on"); showInfo(ib); } return; }
-  if (infoOpen && !e.target.closest("#tip a")) { infoOpen.classList.remove("on"); infoOpen = null; hideTip(); }
+  if (infoOpen && !e.target.closest("#tip")) { infoOpen.classList.remove("on"); infoOpen = null; hideTip(); }
 }, true);
 document.addEventListener("click", e => {
   const th = e.target.closest("table.sortable th:not(.nosort)");
