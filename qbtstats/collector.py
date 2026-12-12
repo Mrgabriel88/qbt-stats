@@ -547,6 +547,35 @@ class Collector:
             database.meta_set(con, "weekly_sent", week)
         con.close()
 
+    FAIL_REPEAT = 3600   # the same collect error goes to the log again at most once an hour
+
+    def failure_logged(self, primary, e):
+        """Log a failed collect: the first one, a different error, and then the same error once an hour,
+        with how often it happened. (While qBittorrent is closed it fails every interval: a line each time
+        filled the log with hundreds of lines.)"""
+        f, now, msg = getattr(self, "fail", None), time.time(), str(e)
+        who = "" if primary else " (" + self.inst["name"] + ")"
+        if f is None or f["msg"] != msg:
+            log(f"collect failed{who}:", e)
+            self.fail = {"msg": msg, "since": f["since"] if f else now, "count": (f["count"] if f else 0) + 1,
+                         "logged": now, "quiet": 0}
+            return
+        f["count"] += 1
+        f["quiet"] += 1
+        if now - f["logged"] >= self.FAIL_REPEAT:
+            log(f"collect still failing{who}, {f['quiet']} more times since "
+                f"{time.strftime('%H:%M', time.localtime(f['logged']))}:", e)
+            f.update(logged=now, quiet=0)
+
+    def failure_ended(self, primary):
+        f = getattr(self, "fail", None)
+        if f is None:
+            return
+        self.fail = None
+        mins = round((time.time() - f["since"]) / 60)
+        log(f"collect works again{'' if primary else ' (' + self.inst['name'] + ')'} after "
+            f"{f['count']} failed {'try' if f['count'] == 1 else 'tries'} in {mins} min")
+
     def run(self):
         primary = self.iid == 1
         while not self.stop.is_set():
@@ -565,9 +594,10 @@ class Collector:
                     self.tick()
                 self.state.update(error=None, last_ok=int(time.time()))
                 ok = True
+                self.failure_ended(primary)
             except Exception as e:  # qBittorrent closed, network hiccup, ...
                 self.state["error"] = str(e)
-                log(f"collect failed{'' if primary else ' (' + self.inst['name'] + ')'}:", e)
+                self.failure_logged(primary, e)
                 if isinstance(e, (urllib.error.URLError, ConnectionError, TimeoutError, OSError)) \
                         and not isinstance(e, PermissionError):
                     self.watch_problem("down")
