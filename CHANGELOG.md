@@ -5,7 +5,7 @@
 ### New
 
 - **More about each ISP**: its ⓘ card has links to bgp.tools, PeeringDB and Hurricane Electric, which show more about the network. Nothing is looked up until you click one.
-- **Notes for 50 more ISPs**, such as AT&T, BT, Orange, Telia, China Telecom, Cloudflare and Google: a sentence on who they are, at the bottom of the ⓘ card.
+- **Notes for 140 more ISPs**, such as AT&T, BT, Orange, Telia, SoftBank, Telmex, Cloudflare and Google, and for satellite, university and Freifunk networks: a sentence on who they are, at the bottom of the ⓘ card.
 
 ### Fixed
 
