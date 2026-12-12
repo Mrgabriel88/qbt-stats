@@ -3837,7 +3837,8 @@ $("#set-save").onclick = async () => {
 
 // ---- touch: tooltips go away when you scroll or tap elsewhere
 addEventListener("scroll", hideTip, { passive: true });
-document.addEventListener("touchstart", e => { if (!e.target.closest(".chart, .info, #heatmap, svg")) hideTip(); }, { passive: true });
+// (not a touch on an open ⓘ card itself: that would hide it before a tap on its link arrives)
+document.addEventListener("touchstart", e => { if (!e.target.closest(".chart, .info, #heatmap, svg, #tip.pinned")) hideTip(); }, { passive: true });
 
 applyTheme();
 easterEgg();
