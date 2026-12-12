@@ -2,8 +2,14 @@
 
 ## Unreleased
 
+### New
+
+- **More about each ISP**: its ⓘ card has links to bgp.tools, PeeringDB and Hurricane Electric, which show more about the network. Nothing is looked up until you click one.
+- **Notes for 140 more ISPs**, such as AT&T, BT, Orange, Telia, SoftBank, Telmex, Cloudflare and Google, and for satellite, university and Freifunk networks: a sentence on who they are, at the bottom of the ⓘ card.
+
 ### Fixed
 
+- **Links in an ⓘ card** (such as an app's download page) can be clicked and tapped, also on an iPad. Before, the click went through the card to what was underneath.
 - **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.
 
 ## 0.6.0
