@@ -1733,7 +1733,7 @@ async function loadIspInfo(asn, b) {
   ispInfos[asn] = null;
   try { const r = await fetch("/api/ispinfo?asn=" + encodeURIComponent(asn)); ispInfos[asn] = r.ok ? await r.json() : { error: 1 }; }
   catch { ispInfos[asn] = { error: 1 }; }
-  if (b.isConnected && (b === infoOpen || b.matches(":hover"))) showInfo(b);
+  if (b.isConnected && (b === infoOpen || (!infoOpen && b.matches(":hover")))) showInfo(b);
 }
 const UNKNOWN_INFO = "qBittorrent couldn't tell which app these peers use. Every BitTorrent app sends an ID when it connects, which normally names the app and its version. " +
   "These peers sent an ID qBittorrent doesn't recognize, or none at all: rare or very new apps, home-made builds, scripts and crawlers that scan torrents, " +
@@ -3259,11 +3259,15 @@ function showInfo(b) {
   else showTip(at, esc(infoText(b)), true);
   tip.classList.toggle("pinned", infoOpen === b);
 }
-document.addEventListener("mouseover", e => { const b = e.target.closest(".info"); if (b && !infoOpen) showInfo(b); });
+// hover only for a real mouse or trackpad: on a touch screen, a card shown by the tap's hover makes Safari skip the
+// click, so the card wouldn't stay open and its links couldn't be tapped
+document.addEventListener("pointerover", e => { if (e.pointerType !== "mouse") return;
+  const b = e.target.closest(".info"); if (b && !infoOpen) showInfo(b); });
 // a panel or list scrolling by itself (not the page) would leave the tip behind: close it
 document.addEventListener("scroll", e => { if (e.target !== document && tip.style.display === "block" && !tip.contains(e.target)) {
   infoOpen?.classList.remove("on"); infoOpen = null; hideTip(); } }, true);
-document.addEventListener("mouseout", e => { const b = e.target.closest(".info"); if (b && !infoOpen) { hideTip(); } });
+document.addEventListener("pointerout", e => { if (e.pointerType !== "mouse") return;
+  const b = e.target.closest(".info"); if (b && !infoOpen) { hideTip(); } });
 document.addEventListener("click", e => {
   const ib = e.target.closest(".info");
   if (ib) { e.preventDefault(); e.stopPropagation(); if (infoOpen === ib) { infoOpen = null; ib.classList.remove("on"); hideTip(); }
