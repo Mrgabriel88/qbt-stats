@@ -5,6 +5,7 @@ import http.cookiejar
 import ipaddress
 import json
 import os
+import threading
 import urllib.request
 
 from .config import HOST_NAME, QBT_URL, __version__
@@ -39,8 +40,13 @@ class QBT:
         self.can_login = bool(self.user) and not self.key
         self.login_refused = None   # why the last login failed; no more tries until the login changes
         self.banned = False
+        self.login_lock = threading.Lock()   # the collector, the speed check and the page share this client
 
     def login(self):
+        with self.login_lock:   # one at a time: the others then see that it was refused, and don't try too
+            self._login()
+
+    def _login(self):
         if self.login_refused:
             raise PermissionError(self.login_refused)
         data = urllib.parse.urlencode({"username": self.user, "password": self.password}).encode()
@@ -49,9 +55,11 @@ class QBT:
             r = self.opener.open(req, timeout=15)
             ok = r.status == 204 or r.read().strip() == b"Ok."
         except urllib.error.HTTPError as e:
-            if e.code != 403:
+            if e.code not in (401, 403):
                 raise
-            ok, self.banned = False, True   # 403 here: qBittorrent has banned this address for a while
+            # 401: a wrong user name or password (since qBittorrent 5.2; before, it answered 200 "Fails.").
+            # 403: qBittorrent has banned this address for a while.
+            ok, self.banned = False, e.code == 403
         if not ok:
             self.login_refused = (
                 "qBittorrent has blocked this computer for a while after failed logins; check the login in the "
@@ -138,10 +146,14 @@ def probe(conn):
         return {"result": "down"}
 
 
-def probe_qbt(url, login):
-    """The settings page's test, with its QBT_* login."""
-    return probe({**env_conn(), "url": url, "key": login.get("QBT_API_KEY", ""), "user": login.get("QBT_USER", ""),
-                  "pass": login.get("QBT_PASS", "")})
+def probe_qbt(url, login, keep_basic=True):
+    """The settings page's test, with its QBT_* login. keep_basic: also send the saved login in front of the
+    Web UI, which must not go to an address it wasn't saved for."""
+    conn = {**env_conn(), "url": url, "key": login.get("QBT_API_KEY", ""), "user": login.get("QBT_USER", ""),
+            "pass": login.get("QBT_PASS", "")}
+    if not keep_basic:
+        conn.update(basic_user="", basic_pass="")
+    return probe(conn)
 
 
 def check_url(url):

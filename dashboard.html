@@ -2557,7 +2557,7 @@ function drawTorrent(j) {
   $("#dr-body").innerHTML = `
     <div class="kicker">Torrent</div><h1>${typeEmoji({ ...t, cat: t.category ?? "" })}${esc(t.name)}${cake(t)}</h1>
     <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}${EMOJI ? `<a class="badge" href="#" data-emoji="${esc(t.hash)}" title="Choose this torrent's emoji">Emoji…</a>` : ""}</div>
-    <div class="acts act-only" data-hash="${esc(t.hash)}">
+    <div class="acts act-only" data-hash="${esc(t.hash)}" data-inst="${esc(t.inst || "")}">
       <button class="btn" data-dact="${isStopped(state) ? "start" : "stop"}">${isStopped(state) ? "Resume" : "Pause"}</button>
       <button class="btn" data-dact="limit" data-lim="${lim || 0}">Upload limit: ${lim > 0 ? speed(lim) : "none"}…</button>
       <button class="btn" data-dact="share" data-ratio="${L ? L.ratio_limit ?? -2 : -2}">Share limit: ${limitText(L ? L.ratio_limit ?? -2 : -2)}…</button>
@@ -2694,15 +2694,24 @@ function toast(msg, undo, bad) {
   setTimeout(() => el.remove(), undo ? 8000 : 5000);
 }
 const tByHash = h => (data && data.torrents.find(t => t.hash === h)) || null;
+// In All, a torrent can be in several instances: which one each row shown is from. An action goes there, also when a
+// reload meanwhile shows the other one's row, so it's looked up once, when the button is clicked.
+const instsOf = hashes => Object.fromEntries(hashes.map(h => [h, (tByHash(h) || {}).inst]).filter(([, i]) => i));
+const inInst = (h, insts) => {
+  const x = multiInst() && instById(insts[h]);
+  return x ? ` <span class="sub">in ${esc(x.name)}</span>` : "";
+};
 async function runAction(action, hashes, extra = {}, quiet) {
+  const insts = extra.insts || instsOf(hashes);
   try {
-    await post("/api/action", { action, hashes, ...extra });
+    await post("/api/action", { action, hashes, ...extra, insts });
   } catch (e) { toast("Couldn't do that: " + e.message, null, true); return; }
   const n = plural(hashes.length, "torrent");
   if (!quiet) {
     if (action === "stop" || action === "start") {
       const back = action === "stop" ? "start" : "stop";
-      toast((action === "stop" ? "Paused " : "Resumed ") + n, () => runAction(back, hashes, {}, true).then(() => toast("Undone")));
+      toast((action === "stop" ? "Paused " : "Resumed ") + n,
+        () => runAction(back, hashes, { insts }, true).then(() => toast("Undone")));
     } else if (action === "delete") toast(`Removed ${n}` + (extra.delete_files ? " and deleted the files" : " (files kept on disk)"));
     else if (action === "set_up_limit") toast(extra.limit ? "Global upload limit set to " + speed(extra.limit) : "Global upload limit removed");
     else if (action === "set_share_limit") toast(`Share limit of ${n}: ${limitText(extra.ratio)}`);
@@ -2732,24 +2741,24 @@ function dialog(html, onOk) {
   d.querySelector("form").onsubmit = e => { e.preventDefault(); d.close(); onOk(d); };
   d.showModal();
 }
-function removeDialog(hashes) {
+function removeDialog(hashes, insts = instsOf(hashes)) {
   const ts = hashes.map(h => tByHash(h) || { hash: h, name: h, size: 0, seeds: -1 });
   const size = ts.reduce((a, t) => a + t.size, 0), few = ts.filter(t => t.seeds >= 0 && t.seeds <= 3).length;
   dialog(`<form method="dialog">
     <h2>Remove ${ts.length === 1 ? "this torrent" : plural(ts.length, "torrent")} from qBittorrent?</h2>
-    <ul>${ts.slice(0, 12).map(t => `<li>${esc(t.name)} <span class="sub">${bytes(t.size)}</span></li>`).join("")}${ts.length > 12 ? `<li class="sub">and ${num(ts.length - 12)} more</li>` : ""}</ul>
+    <ul>${ts.slice(0, 12).map(t => `<li>${esc(t.name)} <span class="sub">${bytes(t.size)}</span>${inInst(t.hash, insts)}</li>`).join("")}${ts.length > 12 ? `<li class="sub">and ${num(ts.length - 12)} more</li>` : ""}</ul>
     ${few ? `<div class="warnbox">${ts.length === 1 ? "This torrent has" : `${num(few)} of these have`} 3 or fewer seeders. You may be one of the last copies.</div>` : ""}
     <label style="display:block;margin-top:14px"><input type="checkbox" name="files"> Also delete the files from disk (${bytes(size)})</label>
     <p class="sub" id="rm-note">The files stay on disk. You can add the torrent again later.</p>
     <div class="row"><button type="button" class="btn" data-cancel autofocus>Cancel</button><button class="btn danger" id="rm-ok">Remove</button></div></form>`,
-    d => runAction("delete", hashes, { delete_files: d.querySelector("[name=files]").checked }));
+    d => runAction("delete", hashes, { delete_files: d.querySelector("[name=files]").checked, insts }));
   const cb = $("#dlg [name=files]");
   cb.onchange = () => {
     $("#rm-note").innerHTML = cb.checked ? `<span style="color:var(--danger)">${bytes(size)} of files will be deleted for good. This can't be undone.</span>` : "The files stay on disk. You can add the torrent again later.";
     $("#rm-ok").textContent = cb.checked ? "Remove and delete files" : "Remove";
   };
 }
-function limitDialog(hashes, current) {
+function limitDialog(hashes, current, insts = instsOf(hashes || [])) {
   const global = !hashes, MB = 1048576;
   const what = global ? "Global upload limit" : hashes.length === 1 ? "Upload limit for this torrent" : `Upload limit for ${plural(hashes.length, "torrent")}`;
   dialog(`<form method="dialog">
@@ -2761,7 +2770,7 @@ function limitDialog(hashes, current) {
     <div class="row"><button type="button" class="btn" data-cancel>Cancel</button><button class="btn primary">Set limit</button></div></form>`,
     d => {
       const limit = Math.max(0, Math.round((parseFloat(d.querySelector("[name=v]").value) || 0) * MB));
-      global ? runAction("set_up_limit", [], { limit }) : runAction("set_torrent_up_limit", hashes, { limit });
+      global ? runAction("set_up_limit", [], { limit }) : runAction("set_torrent_up_limit", hashes, { limit, insts });
     });
 }
 
@@ -2775,10 +2784,12 @@ function shareAtLimit(g) {
   return `<p class="sub">At its limit, qBittorrent <b${bad ? ' style="color:var(--danger)"' : ""}>${SHARE_ACTION[g.action] || "stops it"}</b>` +
     ` (its setting under Options → BitTorrent → Seeding limits).</p>`;
 }
-async function shareDialog(hashes, current) {
+async function shareDialog(hashes, current, insts = instsOf(hashes)) {
   let g;
   // the global limit of the instance that has the (first) torrent
-  try { g = (await (await fetch("/api/share-limits?hash=" + encodeURIComponent(hashes[0]))).json()).global; } catch { g = null; }
+  const from = insts[hashes[0]] ? "&i=" + insts[hashes[0]] : "";
+  const url = "/api/share-limits?hash=" + encodeURIComponent(hashes[0]) + from;
+  try { g = (await (await fetch(url)).json()).global; } catch { g = null; }
   if (!g) return toast("Couldn't ask qBittorrent for its limits.", null, true);
   const one = hashes.length === 1, cur = current ?? -2;
   dialog(`<form method="dialog">
@@ -2794,7 +2805,7 @@ async function shareDialog(hashes, current) {
     d => {
       const k = d.querySelector("[name=k]:checked").value;
       const ratio = k === "r" ? Math.max(0, parseFloat(d.querySelector("[name=v]").value) || 0) : +k;
-      runAction("set_share_limit", hashes, { ratio });
+      runAction("set_share_limit", hashes, { ratio, insts });
     });
   $("#dlg [name=v]").onfocus = () => { $('#dlg [name=k][value="r"]').checked = true; };
 }
@@ -3309,11 +3320,12 @@ document.addEventListener("click", e => {
   }
   const da = e.target.closest("[data-dact]");
   if (da) {
-    const h = da.closest("[data-hash]").dataset.hash, a = da.dataset.dact;
-    if (a === "limit") return limitDialog([h], +da.dataset.lim);
-    if (a === "share") return shareDialog([h], +da.dataset.ratio);
-    if (a === "delete") return removeDialog([h]);
-    return runAction(a, [h]);
+    const box = da.closest("[data-hash]").dataset, h = box.hash, a = da.dataset.dact;
+    const insts = box.inst ? { [h]: +box.inst } : {};   // the instance this panel's numbers are from
+    if (a === "limit") return limitDialog([h], +da.dataset.lim, insts);
+    if (a === "share") return shareDialog([h], +da.dataset.ratio, insts);
+    if (a === "delete") return removeDialog([h], insts);
+    return runAction(a, [h], { insts });
   }
 });
 document.addEventListener("change", e => {

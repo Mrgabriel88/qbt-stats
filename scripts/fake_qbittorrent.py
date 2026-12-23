@@ -10,6 +10,11 @@ For testing several instances and seedbox logins, environment variables change h
     FAKE_QBT_KEY=...           require this API key (Authorization: Bearer)
     FAKE_QBT_BASIC=user:pass   require a login in front of the Web UI (HTTP basic auth), as some seedboxes do
     FAKE_QBT_TAG=Seedbox       put this before every torrent name (and hash), to tell instances apart
+    FAKE_QBT_VERSION=5.1.4     answer like this version (default 5.2.3). 5.2 answers a wrong login with 401 and needs
+                               shareLimitAction in torrents/setShareLimits; 5.3 needs shareLimitsMode too
+
+For tests: GET /fake/logins counts the logins, /fake/actions lists the changes asked for, and
+/fake/add?hash=…&downloaded=… adds a finished torrent, as if it had just been added and downloaded.
 """
 import base64
 import os
@@ -25,15 +30,23 @@ DB = sys.argv[1] + "/stats.db" if len(sys.argv) > 1 else "demo-data/stats.db"
 E = os.environ.get
 PORT, PREFIX = int(E("FAKE_QBT_PORT", "18080")), E("FAKE_QBT_PREFIX", "").rstrip("/")
 USER, PASS, KEY, BASIC = E("FAKE_QBT_USER"), E("FAKE_QBT_PASS", ""), E("FAKE_QBT_KEY"), E("FAKE_QBT_BASIC")
+VERSION = E("FAKE_QBT_VERSION", "5.2.3")
+V = tuple(int(x) for x in VERSION.split(".")[:2])
 SESSIONS, FAILED = set(), {"n": 0}
+ADDED, ACTIONS = [], []   # torrents added with /fake/add; changes asked for: [path, form]
+CHANGES = {"torrents/stop", "torrents/start", "torrents/delete", "torrents/setUploadLimit", "torrents/setShareLimits"}
 TAG = E("FAKE_QBT_TAG", "")
 LOGINS = {"ok": 0, "failed": 0}   # counted for tests: GET /fake/logins
 START = time.time()
 # preferences the dashboard may change (IP filter, banned IPs); kept in memory only
 PREFS = {"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
          "ip_filter_path": "", "banned_IPs": "", "max_ratio_enabled": True, "max_ratio": 2, "max_ratio_act": 0}
-# share limits per torrent (ratio, seeding time, inactive seeding time): -2 = like the global limit
+# share limits per torrent (ratio, seeding time, inactive seeding time): -2 = like the global limit;
+# then what happens at a limit (5.2) and how the limits combine (5.3)
 LIMITS = {}
+NO_LIMITS = (-2, -2, -2, "Default", "Default")
+LIMIT_KEYS = ("ratio_limit", "seeding_time_limit", "inactive_seeding_time_limit", "share_limit_action",
+              "share_limits_mode")[:5 if V >= (5, 3) else 4 if V >= (5, 2) else 3]
 rnd = random.Random()
 # made-up peers: a mix of home providers, VPN exits and servers, so the torrent drawer has a crowd
 DEMO_PEERS = [("83.77.12.40", "ch", "Switzerland"), ("178.197.230.9", "ch", "Switzerland"),
@@ -65,9 +78,8 @@ def torrents():
                     "category": r["category"], "tags": r["tags"], "progress": 1, "total_wasted": r["total_wasted"],
                     "last_activity": int(t), "tracker": "https://" + (r["tracker"] or "") + "/announce",
                     "save_path": "/srv/torrents", "up_limit": -1, "dl_limit": -1, "amount_left": 0,
-                    **dict(zip(("ratio_limit", "seeding_time_limit", "inactive_seeding_time_limit"),
-                               LIMITS.get(r["hash"], (-2, -2, -2))))})
-    return out
+                    **dict(zip(LIMIT_KEYS, LIMITS.get(r["hash"], NO_LIMITS)))})
+    return out + [{**out[-1], **a} for a in ADDED]
 
 
 class H(BaseHTTPRequestHandler):
@@ -92,6 +104,14 @@ class H(BaseHTTPRequestHandler):
         u = urllib.parse.urlparse(self.path)
         if u.path == "/fake/logins":
             return self.reply(LOGINS)
+        if u.path == "/fake/actions":
+            return self.reply(ACTIONS)
+        if u.path == "/fake/add":
+            a = dict(urllib.parse.parse_qsl(u.query))
+            ADDED.append({"hash": a["hash"], "name": "Just added", "added_on": int(time.time()), "uploaded": 0,
+                          "downloaded": int(a["downloaded"]), "seeding_time": 0, "ratio": 0, "total_wasted": 0,
+                          "upspeed": 0, "dlspeed": 0, "state": "stalledUP"})
+            return self.reply("")
         if PREFIX:
             if not u.path.startswith(PREFIX + "/"):
                 return self.deny(404, "Not Found")
@@ -109,13 +129,13 @@ class H(BaseHTTPRequestHandler):
                 sid = f"{random.getrandbits(64):x}"
                 SESSIONS.add(sid)
                 LOGINS["ok"] += 1
-                self.send_response(200)
+                self.send_response(204 if V >= (5, 2) else 200)
                 self.send_header("Set-Cookie", f"SID={sid}; HttpOnly; path=/")
                 self.end_headers()
-                return self.wfile.write(b"Ok.")
+                return self.wfile.write(b"" if V >= (5, 2) else b"Ok.")
             FAILED["n"] += 1
             LOGINS["failed"] += 1
-            return self.reply("Fails.")
+            return self.deny(401, "Unauthorized") if V >= (5, 2) else self.reply("Fails.")
         if KEY and auth != f"Bearer {KEY}":
             return self.deny(401, "Unauthorized")
         if USER and not KEY:
@@ -125,7 +145,7 @@ class H(BaseHTTPRequestHandler):
         q = dict(urllib.parse.parse_qsl(u.query))
         ts = torrents()
         if p == "app/version":
-            return self.reply("v5.2.3")
+            return self.reply("v" + VERSION)
         if p == "app/webapiVersion":
             return self.reply("2.15.1")
         if p == "app/preferences":
@@ -135,12 +155,19 @@ class H(BaseHTTPRequestHandler):
             form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
             PREFS.update(json.loads(form.get("json", "{}")))
             return self.reply("")
-        if p == "torrents/setShareLimits":
+        if p in CHANGES:
             n = int(self.headers.get("Content-Length") or 0)
             form = dict(urllib.parse.parse_qsl(self.rfile.read(n).decode()))
+            ACTIONS.append([p, form])
+        if p == "torrents/setShareLimits":
+            need = ["shareLimitAction"] * (V >= (5, 2)) + ["shareLimitsMode"] * (V >= (5, 3))
+            missing = [k for k in need if k not in form]
+            if missing:
+                return self.deny(400, "Missing required parameters: " + ", ".join(missing))
             for h in form["hashes"].split("|"):
                 LIMITS[h] = (float(form["ratioLimit"]), int(form["seedingTimeLimit"]),
-                             int(form["inactiveSeedingTimeLimit"]))
+                             int(form["inactiveSeedingTimeLimit"]), form.get("shareLimitAction", "Default"),
+                             form.get("shareLimitsMode", "Default"))
             return self.reply("")
         if p == "transfer/banPeers":
             return self.reply("")

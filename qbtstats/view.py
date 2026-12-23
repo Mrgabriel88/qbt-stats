@@ -125,22 +125,28 @@ def client(iid):
     return r[1].qbt if r else None
 
 
+def instances_with(h, among):
+    """Which of these instances have this torrent, the one that saw it last first (All shows that one's row)."""
+    found = []
+    for iid in among:
+        p = DATA_DIR / instances.instance(iid)["db"]
+        try:
+            con = sqlite3.connect(f"file:{urllib.parse.quote(str(p))}?mode=ro", uri=True, timeout=30)
+            r = con.execute("SELECT last_seen FROM torrents WHERE hash = ?", (h,)).fetchone()
+            con.close()
+        except sqlite3.Error:
+            r = None
+        if r:
+            found.append((r[0] or 0, iid))
+    return [iid for _, iid in sorted(found, key=lambda x: -x[0])]
+
+
 def torrent_client(h):
     """The client of the instance that has this torrent: in All, the one that saw it last."""
     ids = view_ids()
     if len(ids) > 1:
-        for iid in ids:
-            p = DATA_DIR / instances.instance(iid)["db"]
-            try:
-                con = sqlite3.connect(f"file:{urllib.parse.quote(str(p))}?mode=ro", uri=True, timeout=30)
-                found = con.execute("SELECT 1 FROM torrents WHERE hash = ?", (h,)).fetchone()
-                con.close()
-            except sqlite3.Error:
-                found = None
-            if found:
-                return client(iid)
-        return None
-    return client(ids[0])
+        ids = instances_with(h, ids)
+    return client(ids[0]) if ids else None
 
 
 def combine_raw(lists, slot=3):

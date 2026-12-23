@@ -57,6 +57,8 @@ jobs:
           python-version: "3.13"
       - name: Waiting longer while qBittorrent is away
         run: python tests/backoff.py
+      - name: qBittorrent 5.1, 5.2 and 5.3
+        run: python tests/versions.py
       - name: Several instances
         run: python tests/instances.py
       - name: Ten instances

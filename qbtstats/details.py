@@ -15,7 +15,8 @@ def _labelled(con, rows, dim):
             for x in rows]
 
 
-def torrent_detail(q, qbt):
+def torrent_detail(q):
+    """One torrent: its recorded statistics, and its state now from the qBittorrent this row is from."""
     h = q.get("hash", "")
     con = database.db()
     meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
@@ -34,8 +35,11 @@ def torrent_detail(q, qbt):
             "SELECT key, SUM(up) up, SUM(down) down FROM td_day WHERE hash = ? AND dim = ? AND day >= ? AND day <= ? "
             "GROUP BY key ORDER BY SUM(up) + SUM(down) DESC LIMIT 15", (h, dim, r.d0, r.end)), dim)
     con.close()
-    # live state straight from qBittorrent
+    # live state straight from qBittorrent; in All the row says which instance's ("inst")
     try:
+        qbt = view.client(t["inst"] if "inst" in t.keys() else view.view_ids()[0])
+        if qbt is None:
+            raise ConnectionError("this instance isn't recording")
         info = qbt.get("torrents/info", hashes=h)
         out["live"] = info[0] if info else None
         out["props"] = qbt.get("torrents/properties", hash=h)
