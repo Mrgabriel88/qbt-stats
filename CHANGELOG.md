@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
+
+Bug fixes, above all for qBittorrent 5.2 and newer: share limits work there again, and a wrong password no longer gets the computer blocked. There are also links and more notes on the ISP cards.
 
 ### New
 
