@@ -24,6 +24,7 @@ import base64
 import os
 import json
 import random
+import socketserver
 import sqlite3
 import sys
 import time
@@ -224,4 +225,10 @@ class H(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):   # without Python's lookup of the computer's name, which can take a minute on macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+Server(("127.0.0.1", PORT), H).serve_forever()

@@ -2,6 +2,7 @@
 
 import os
 import signal
+import socketserver
 import sqlite3
 import subprocess
 import sys
@@ -127,6 +128,15 @@ def backup_before_upgrade():
         log("statistics not checked before starting:", e)
 
 
+class Server(ThreadingHTTPServer):
+    """The web server, without Python's lookup of the computer's full network name at the start: nothing uses the
+    name, and the lookup can take over a minute (macOS, when the network's DNS doesn't answer)."""
+
+    def server_bind(self):
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
 def main():
     global SAMPLER, SERVER, IPINFO
     backup_before_upgrade()
@@ -135,7 +145,7 @@ def main():
     sync_instances()
     # home network can read; only this computer can act
     try:
-        srv = SERVER = ThreadingHTTPServer(("0.0.0.0" if LAN else "127.0.0.1", PORT), server.Handler)
+        srv = SERVER = Server(("0.0.0.0" if LAN else "127.0.0.1", PORT), server.Handler)
     except OSError as e:
         sys.exit(f"qbt-stats can't use port {PORT}: {e.strerror}. Another program uses it; "
                  f"pick another port with QBT_STATS_PORT (installer: --port).")

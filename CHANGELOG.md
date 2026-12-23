@@ -24,6 +24,7 @@
 - **Seeding time of the period** no longer includes the whole first day: *24 h* could show up to 47 hours.
 - **Charts in *All* show today right after midnight**, not only from around 3:00.
 - **No error reports in the log** when a browser tab is closed while the page loads.
+- **A quick start on every network**: on a Mac whose network didn't answer a lookup of the computer's name, the page could take over a minute to open after qbt-stats started. The name isn't looked up anymore.
 - **Links in an ⓘ card** (such as an app's download page) can be clicked and tapped, also on an iPad. Before, the click went through the card to what was underneath.
 - **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.
 - **A quieter log while qBittorrent can't be reached**: the same error is written once, then once an hour with how often it happened, and one line when it works again. Before, it wrote a line every 30 seconds, hundreds a day.

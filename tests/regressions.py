@@ -21,7 +21,7 @@ UNIT = tmpdir("unit")
 os.environ.update(QBT_STATS_DIR=str(UNIT), QBT_STATS_NOTIFY="0", TZ="Europe/Zurich")
 time.tzset()
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from qbtstats import database, fame, library, queries, view  # noqa: E402
+from qbtstats import database, fame, library, queries, runner, server, view  # noqa: E402
 
 HOUR, DAY, GB = 3600, 86400, 10**9
 local = lambda *a: int(datetime(*a).timestamp())
@@ -51,6 +51,15 @@ def two_instances(active=True):
     (UNIT / "instances.json").write_text(json.dumps({"instances": [
         {"id": 1, "name": "One"}, {"id": 2, "name": "Two", "url": "http://127.0.0.1:9", "active": active}]}))
 
+
+print("— starting without looking up the computer's name")
+with mock.patch("socket.getfqdn", side_effect=AssertionError("looked up")) as lookup:
+    for host in ("127.0.0.1", "0.0.0.0"):
+        try:
+            runner.Server((host, 0), server.Handler).server_close()
+        except AssertionError:
+            pass
+    check("the web server opens its port without it", not lookup.called, lookup.call_args_list)
 
 print("— the Hall of Fame's weeks at New Year")
 up = lambda hour, n: [n if c == "up" else hour if c == "hour" else "a" * 40 if c == "hash" else 0
