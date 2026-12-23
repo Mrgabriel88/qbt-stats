@@ -146,7 +146,8 @@ class Handler(BaseHTTPRequestHandler):
                     blocking.blocks_state(SERVER_QBT) if u.path == "/api/blocks" else blocking.block_search(q)
                 return self.send(200, "application/json", json.dumps(res).encode())
             view.VIEW.sel = view.resolve_view(q.get("i"))   # the instance the page shows, or All
-            routes = {"/api/stats": lambda: queries.stats(q), "/api/torrent": lambda: details.torrent_detail(q, view.torrent_client(q.get("hash", ""))),
+            routes = {"/api/stats": lambda: queries.stats(q),
+                      "/api/torrent": lambda: details.torrent_detail(q),
                       "/api/country": lambda: details.country_detail(q), "/api/isp": lambda: details.isp_detail(q),
                       "/api/live": lambda: details.live(), "/api/speed": lambda: queries.speed_history(q), "/api/series": lambda: queries.chart_series(q), "/api/ispinfo": lambda: details.isp_info(q), "/api/dimsearch": lambda: queries.dim_search(q), "/api/update": lambda: updates.check_release(60 if q.get("force") else 3600), "/api/update/status": updates.update_status, "/api/fame": lambda: fame.hall_of_fame(q),
                       "/api/version": lambda: {"version": __version__},

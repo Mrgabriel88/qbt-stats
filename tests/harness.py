@@ -61,7 +61,7 @@ def copy_db(src, dst):
 
 
 def fake_qbt(port, data=None, **env):
-    """A pretend qBittorrent on this port; env: FAKE_QBT_PREFIX, _USER, _PASS, _KEY, _BASIC, _TAG."""
+    """A pretend qBittorrent on this port; env: FAKE_QBT_PREFIX, _USER, _PASS, _KEY, _BASIC, _TAG, _VERSION."""
     p = subprocess.Popen([sys.executable, str(ROOT / "scripts/fake_qbittorrent.py"), str(data or demo_data())],
                          env={**os.environ, "FAKE_QBT_PORT": str(port), **{k: str(v) for k, v in env.items()}},
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -70,9 +70,13 @@ def fake_qbt(port, data=None, **env):
     return p
 
 
+def fake_get(port, path):
+    with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=5) as r:
+        return json.loads(r.read() or b"null")
+
+
 def fake_logins(port):
-    with urllib.request.urlopen(f"http://127.0.0.1:{port}/fake/logins", timeout=5) as r:
-        return json.loads(r.read())
+    return fake_get(port, "/fake/logins")
 
 
 def stop(p):
@@ -129,7 +133,8 @@ class App:
         e = {k: v for k, v in os.environ.items() if not k.startswith("QBT_") and k != "PYTHONDONTWRITEBYTECODE"}
         e.update(QBT_STATS_DIR=str(self.data), QBT_STATS_PORT=str(port), QBT_STATS_NOTIFY="0", QBT_STATS_ALERTS="0",
                  QBT_STATS_LAN="0", QBT_STATS_UPDATE_CHECK="0", QBT_URL="http://127.0.0.1:9")
-        e.update({k: str(v) for k, v in env.items()})
+        e.update(env)   # None: leave this one out, so settings.json decides
+        e = {k: str(v) for k, v in e.items() if v is not None}
         self.log = self.data / "test.log"
         self.proc = subprocess.Popen([sys.executable, str(code or ROOT / "qbt_stats.py")], env=e,
                                      stdout=open(self.log, "w"), stderr=subprocess.STDOUT)

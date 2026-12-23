@@ -9,6 +9,11 @@
 
 ### Fixed
 
+- **Share limits with qBittorrent 5.2 and newer**: *Share limit…* and *Use my ratio goals as qBittorrent's limit* failed there, because these versions ask for more details. What a torrent does at its limit, if you chose that in qBittorrent, stays as it is.
+- **A wrong password with qBittorrent 5.2 and newer** is tried only once again. These versions refuse it in a new way, so qbt-stats kept trying until qBittorrent blocked the computer.
+- **The same torrent in several instances**: in *All*, pausing, limiting or removing it now goes to the instance whose row you see, and *Remove* says which one that is. Before, it could go to the other one.
+- **Fast downloads count**: what a torrent moved before qbt-stats first saw it was left out, so one that finished within 30 seconds counted as nothing, also for the data cap.
+- **A saved login stays with its address**: another device allowed to change the settings could point qbt-stats at a new address without entering the API key or password again, and the saved one was then sent there.
 - **Links in an ⓘ card** (such as an app's download page) can be clicked and tapped, also on an iPad. Before, the click went through the card to what was underneath.
 - **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.
 - **A quieter log while qBittorrent can't be reached**: the same error is written once, then once an hour with how often it happened, and one line when it works again. Before, it wrote a line every 30 seconds, hundreds a day.

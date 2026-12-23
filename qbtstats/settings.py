@@ -12,6 +12,8 @@ from . import qbittorrent, runner, server
 
 SETTINGS_FILE = DATA_DIR / "settings.json"
 LOGIN_KEYS = ("QBT_API_KEY", "QBT_USER", "QBT_PASS")
+BASIC_KEYS = ("QBT_BASIC_USER", "QBT_BASIC_PASS")   # the login in front of the Web UI
+SECRETS = ("QBT_API_KEY", "QBT_PASS", "QBT_BASIC_PASS")
 RESTART = threading.Event()
 
 
@@ -62,7 +64,19 @@ def login_from(body, keep_saved=True):
 
 def test_settings(body, local=True):
     url = qbittorrent.check_url(body.get("qbt_url"))
-    return qbittorrent.probe_qbt(url, login_from(body, local or url == QBT_URL))
+    keep_saved = local or url == QBT_URL
+    return qbittorrent.probe_qbt(url, login_from(body, keep_saved), keep_saved)
+
+
+def check_new_address(body):
+    """Another device wants a new qBittorrent address. A saved login must not go there with it: the request has to
+    say which login to use, and one that's set outside settings.json (so it would stay) can't be used at all."""
+    if any(k in ENV_FIXED and os.environ.get(k) for k in SECRETS):
+        raise ValueError("The qBittorrent login is set outside these settings, so its address can only be changed "
+                         "on the computer qbt-stats runs on.")
+    if body.get("login") is None and any(os.environ.get(k) for k in SECRETS):
+        raise ValueError("For a new qBittorrent address, choose the login again: a saved one is only sent to the "
+                         "address it was saved for.")
 
 
 def save_settings(body, local=True):
@@ -100,8 +114,13 @@ def save_settings(body, local=True):
         new["QBT_STATS_LAN"] = "1" if LAN else "0"
         new["QBT_STATS_REMOTE_SETTINGS"] = "1" if REMOTE_SETTINGS else "0"
         new["QBT_STATS_HOSTS"] = ",".join(sorted(server.EXTRA_HOSTS))
+    keep_saved = local or new["QBT_URL"] == QBT_URL or "QBT_URL" in ENV_FIXED
+    if not keep_saved:
+        check_new_address(body)
+        for k in BASIC_KEYS:
+            cfg.pop(k, None)
     if body.get("login") is not None:
-        login = login_from(body, local or new["QBT_URL"] == QBT_URL)
+        login = login_from(body, keep_saved)
         for k in LOGIN_KEYS:
             cfg.pop(k, None)
         new.update(login)

@@ -120,17 +120,20 @@ def share_global(qbt):
 
 
 def set_share_limits(qbt, hashes, ratio):
-    """Set the ratio limit of these torrents. The call also sets the seeding time limits, so each torrent keeps
-    its own: torrents are sent in groups that share them."""
+    """Set the ratio limit of these torrents. The call also sets the seeding time limits, what happens at a limit
+    (required since qBittorrent 5.2) and how the limits combine (since 5.3), so each torrent keeps its own:
+    torrents are sent in groups that share them. Older versions ignore the parameters they don't know."""
     if not hashes:
         return
     groups = {}
     for t in qbt.get("torrents/info", hashes="|".join(hashes)):
-        k = (t.get("seeding_time_limit", -2), t.get("inactive_seeding_time_limit", -2))
+        k = (t.get("seeding_time_limit", -2), t.get("inactive_seeding_time_limit", -2),
+             t.get("share_limit_action") or "Default", t.get("share_limits_mode") or "Default")
         groups.setdefault(k, []).append(t["hash"])
-    for (seed, idle), hs in groups.items():
+    for (seed, idle, action, mode), hs in groups.items():
         qbt.post("torrents/setShareLimits", hashes="|".join(hs), ratioLimit=f"{ratio:g}",
-                 seedingTimeLimit=seed, inactiveSeedingTimeLimit=idle)
+                 seedingTimeLimit=seed, inactiveSeedingTimeLimit=idle,
+                 shareLimitAction=action, shareLimitsMode=mode)
 
 
 def goal_limit_changes(torrents, lib, iid, on):

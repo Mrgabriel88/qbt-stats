@@ -1,7 +1,6 @@
 """Changing things in qBittorrent: pause, resume, upload and share limits, remove."""
 
 import re
-import sqlite3
 import urllib.request
 
 from .config import DATA_DIR, log, RUNNING
@@ -10,24 +9,22 @@ from . import database, instances, library, view
 HASH_RE = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
 
-def instance_of(h, among):
-    """Which of these instances has this torrent (the one that saw it last)."""
-    best = None
-    for iid in among:
-        try:
-            con = sqlite3.connect(f"file:{urllib.parse.quote(str(DATA_DIR / instances.instance(iid)['db']))}?mode=ro", uri=True, timeout=30)
-            r = con.execute("SELECT last_seen FROM torrents WHERE hash = ?", (h,)).fetchone()
-            con.close()
-        except sqlite3.Error:
-            r = None
-        if r and (best is None or (r[0] or 0) > best[1]):
-            best = (iid, r[0] or 0)
-    return best[0] if best else None
+def target_instance(h, among, shown):
+    """The instance to change this torrent in, or None. The same torrent can be in several: then it's the one whose
+    row the page showed (`shown`), and never another one instead. Without `shown`, it's refused rather than guessed."""
+    have = view.instances_with(h, among)
+    if shown is not None:
+        return shown if shown in have else None
+    if len(have) > 1:
+        names = ", ".join(instances.instance(i)["name"] for i in sorted(have))
+        raise ValueError(f"This torrent is in several instances ({names}). Choose one of them at the top first.")
+    return have[0] if have else None
 
 
 def do_action(body, qbt=None):
     """Pause, resume, remove or limit torrents, or set the upload limit. Each torrent goes to the instance that has
-    it; the upload limit to the instance the page shows (in All, the page asks for one)."""
+    it ("insts": {hash: id} says whose row the page showed, for a torrent that's in several); the upload limit to
+    the instance the page shows (in All, the page asks for one)."""
     if qbt is not None:
         return _do_action(body, qbt, None)
     recording = [i for i in RUNNING]
@@ -40,9 +37,10 @@ def do_action(body, qbt=None):
             raise ValueError("This instance isn't recording, so it can't be changed.")
         return _do_action(body, view.client(sel), sel)
     among = recording if sel == "all" else [sel]
+    shown = body.get("insts") if isinstance(body.get("insts"), dict) else {}
     groups = {}
     for h in body.get("hashes", []):
-        iid = instance_of(h, among) if isinstance(h, str) else None
+        iid = target_instance(h, among, shown.get(h)) if isinstance(h, str) else None
         if iid is not None and view.client(iid):
             groups.setdefault(iid, []).append(h)
     if not groups:

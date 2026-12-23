@@ -168,6 +168,7 @@ class Collector:
         now = str(int(time.time()))
         for k in ("since", "uptime_since", "v3_since", "detail_since"):
             con.execute("INSERT OR IGNORE INTO meta VALUES(?, ?)", (k, now))
+        self.listed_at = int(database.meta_get(con, "last_ok", 0))   # when all torrents were last seen; 0: never
         for r in con.execute("SELECT hash, uploaded, downloaded, seeding_time, total_wasted FROM torrents"):
             self.prev[r["hash"]] = (r["uploaded"], r["downloaded"], r["seeding_time"], r["total_wasted"])
         con.commit()
@@ -324,6 +325,15 @@ class Collector:
                 notify(self.title(title), text.format(m=round(since / 60)))
 
     # -- main tick -------------------------------------------------------------
+    NEW_SLACK = 300   # a seedbox's clock may be behind this computer's by this many seconds
+
+    def is_new(self, t):
+        """Was this torrent added since the last check? Then everything it moved so far happened since, too: a fast
+        download can be finished before it's seen for the first time. Never at the very first check, when every
+        torrent is one qbt-stats hasn't seen, nor for one that was added earlier: its totals are from before."""
+        return (self.listed_at > 0 and t["hash"] not in self.prev
+                and t.get("added_on", 0) >= self.listed_at - self.NEW_SLACK)
+
     def tick(self):
         now = int(time.time())
         hour, day = now - now % 3600, now - now % 86400
@@ -370,7 +380,8 @@ class Collector:
             h = t["hash"]
             live.add(h)
             cur = (t["uploaded"], t["downloaded"], t["seeding_time"], t.get("total_wasted", 0))
-            p = self.prev.get(h)
+            new_torrent = self.is_new(t)
+            p = (0, 0, 0, 0) if new_torrent else self.prev.get(h)
             du = dd = ds = dw = 0
             if p:
                 du, dd, ds, dw = (max(0, c - o) if o is not None else 0 for c, o in zip(cur, p))
@@ -416,8 +427,9 @@ class Collector:
                     for k in keys:
                         add(*k, conns=1)  # a newly seen connection
                     add_detail(h, keys, conns=1)
-                mu = max(0, cu - old[key][0]) if known else 0
-                md = max(0, cdn - old[key][1]) if known else 0
+                # with a new torrent, all its peers have moved so far counts
+                was = old[key] if known else (0, 0) if new_torrent else (cu, cdn)
+                mu, md = max(0, cu - was[0]), max(0, cdn - was[1])
                 plist.append((keys, mu, md, pr.get("up_speed", 0), pr.get("dl_speed", 0)))
                 for dim, k in keys[:2]:   # country, isp
                     if k not in ("??", "?") and (pr.get("up_speed") or pr.get("dl_speed")):
@@ -515,6 +527,7 @@ class Collector:
             except Exception as e:
                 log("blocked-peer log failed:", e)
         con.close()
+        self.listed_at = now
 
         if now >= self.next_disk:
             self.next_disk = now + DISK_EVERY
