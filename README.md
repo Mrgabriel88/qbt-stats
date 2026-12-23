@@ -213,7 +213,7 @@ Check these settings first:
 - **Disk statistics** (optional): mount qBittorrent's download folder read-only, at the same path qBittorrent uses.
 - **`QBT_STATS_HOSTNAME`** (optional): the machine's name, so other devices can open `http://<name>.local:8899`.
 
-The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.5` and `0.5.1` are available (older versions too, e.g. `0.4.0`), and `beta` for test versions of the next release.
+The statistics are kept in the `qbt-stats-data` volume. To update, run `docker compose pull && docker compose up -d`. Tags `latest`, `0.6` and `0.6.1` are available (older versions too, e.g. `0.4.0`), and `beta` for test versions of the next release.
 
 In Docker, the dashboard is **read-only** by default: inside a container, every browser looks like another device. To pause, limit and remove torrents from the page, set `QBT_STATS_ACT_FROM` to the IP addresses that may do so.
 
@@ -238,7 +238,7 @@ The installer checks the port first. If another program uses it, choose another 
 
 By default, phones, tablets and other computers on your home network can **read** the dashboard. They open it at `http://<computer-name>.local:8899` or `http://<computer-ip>:8899`.
 
-The computer's name also works without an ending and with the endings home routers use: `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (e.g. `http://mac-studio.lan:8899`). For any other name, such as one from a reverse proxy, add it under ⚙︎ → *Other names*, or with `QBT_STATS_HOSTS=qbt.example.home,nas`.
+The computer's name also works without an ending and with the endings home routers use: `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (e.g. `http://mac-studio.lan:8899`). For any other name, such as one from a reverse proxy, add it under ⚙︎ → *Other names*, or with `QBT_STATS_HOSTS=qbt.example.home,nas`. A name you add works with any port, so also behind a proxy on port 80 or 443. qbt-stats then sees the proxy's address instead of the visitor's, so everyone who reaches the proxy counts as a device at home: don't open it to the internet without a login in the proxy.
 
 They can't pause, limit or remove torrents, or change settings. Those controls are hidden and the server refuses them.
 

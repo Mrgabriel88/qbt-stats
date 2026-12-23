@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.6.1
+
+Bug fixes, above all for qBittorrent 5.2 and newer: share limits work there again, and a wrong password no longer gets the computer blocked. There are also links and more notes on the ISP cards.
 
 ### New
 
@@ -14,6 +16,17 @@
 - **The same torrent in several instances**: in *All*, pausing, limiting or removing it now goes to the instance whose row you see, and *Remove* says which one that is. Before, it could go to the other one.
 - **Fast downloads count**: what a torrent moved before qbt-stats first saw it was left out, so one that finished within 30 seconds counted as nothing, also for the data cap.
 - **A saved login stays with its address**: another device allowed to change the settings could point qbt-stats at a new address without entering the API key or password again, and the saved one was then sent there.
+- **Trackers that don't work, with qBittorrent 5.2 and newer**: *Tracker error* and *Unreachable*, which these versions tell apart, count as failing and show in red. Before, they were in neither *ok* nor *failing*.
+- **One slow instance no longer holds up the others**: while a seedbox didn't answer, the other instances were checked only every 30 seconds or more.
+- **Ratio goals can be saved while an instance is offline**, also as qBittorrent's limits. The offline one gets its limits (or gives them back) as soon as it answers, and the page says which one that is.
+- **No false *Ratio goal reached***: after changing a goal, torrents in a second instance that were already past it were announced as if they had just reached it.
+- **Reverse proxies on port 80 or 443** (addresses without a port) were refused, also with their name under *Other names*.
+- **The Hall of Fame's weeks around New Year**: 28 December to 3 January counts as one week, not as two.
+- **Free disk space in *All*** no longer drops by a whole disk when one instance has no reading for an hour; its last one counts.
+- **Seeding time of the period** no longer includes the whole first day: *24 h* could show up to 47 hours.
+- **Charts in *All* show today right after midnight**, not only from around 3:00.
+- **No error reports in the log** when a browser tab is closed while the page loads.
+- **A quick start on every network**: on a Mac whose network didn't answer a lookup of the computer's name, the page could take over a minute to open after qbt-stats started. The name isn't looked up anymore.
 - **Links in an ⓘ card** (such as an app's download page) can be clicked and tapped, also on an iPad. Before, the click went through the card to what was underneath.
 - **Release notes in the app**: the paragraph at the top no longer shows with a bullet, as if it were one of the changes.
 - **A quieter log while qBittorrent can't be reached**: the same error is written once, then once an hour with how often it happened, and one line when it works again. Before, it wrote a line every 30 seconds, hundreds a day.

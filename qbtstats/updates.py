@@ -18,7 +18,7 @@ import time
 import urllib.request
 from pathlib import Path
 
-from .config import BETA, DATA_DIR, DB_PATH, ENV_FIXED, HERE, log, PORT, UPDATE_CHECK, __version__
+from .config import BETA, DATA_DIR, DB_PATH, ENV_FIXED, HERE, log, PORT, RUNNING, UPDATE_CHECK, __version__
 from . import runner, settings, signature
 
 # One request to GitHub's API for the newest release: when the settings' button asks, and once a day unless
@@ -128,7 +128,6 @@ UPDATE = {"state": "idle", "message": "", "to": None}   # idle, downloading, ver
 UPDATE_LOCK = threading.Lock()
 UPDATE_RESTART = threading.Event()
 PAUSED = threading.Event()        # set while an update hands over: the collector and sampler stop recording
-COLLECT_LOCK = threading.Lock()   # held while the collector writes, so a handover waits for it to finish
 
 
 def can_self_update():
@@ -349,8 +348,9 @@ def hand_over():
     except (OSError, ValueError):
         return
     PAUSED.set()
-    with COLLECT_LOCK:   # the old collector finishes what it was writing, then stops
-        pass
+    for col, *_ in list(RUNNING.values()):   # the old collectors finish what they were writing, then stop
+        with col.lock:
+            pass
     env = {k: v for k, v in os.environ.items() if not k.startswith("QBT_") or k in ENV_FIXED}
     proc = subprocess.Popen([sys.executable] + sys.argv, env=env, stdin=subprocess.DEVNULL,
                             stdout=sys.stdout, stderr=sys.stderr)

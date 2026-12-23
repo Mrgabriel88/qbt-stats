@@ -13,13 +13,18 @@ For testing several instances and seedbox logins, environment variables change h
     FAKE_QBT_VERSION=5.1.4     answer like this version (default 5.2.3). 5.2 answers a wrong login with 401 and needs
                                shareLimitAction in torrents/setShareLimits; 5.3 needs shareLimitsMode too
 
+    FAKE_QBT_TRACKER_STATUS=6  what every tracker's status is (default 2, working; 5.2 added 5 error, 6 unreachable)
+
 For tests: GET /fake/logins counts the logins, /fake/actions lists the changes asked for, and
-/fake/add?hash=…&downloaded=… adds a finished torrent, as if it had just been added and downloaded.
+/fake/add?hash=…&downloaded=… adds a finished torrent, as if it had just been added and downloaded;
+/fake/away?seconds=N lets every request hang for N seconds and then closes it without an answer; without seconds, it
+answers again.
 """
 import base64
 import os
 import json
 import random
+import socketserver
 import sqlite3
 import sys
 import time
@@ -33,6 +38,7 @@ USER, PASS, KEY, BASIC = E("FAKE_QBT_USER"), E("FAKE_QBT_PASS", ""), E("FAKE_QBT
 VERSION = E("FAKE_QBT_VERSION", "5.2.3")
 V = tuple(int(x) for x in VERSION.split(".")[:2])
 SESSIONS, FAILED = set(), {"n": 0}
+AWAY = {"seconds": None}
 ADDED, ACTIONS = [], []   # torrents added with /fake/add; changes asked for: [path, form]
 CHANGES = {"torrents/stop", "torrents/start", "torrents/delete", "torrents/setUploadLimit", "torrents/setShareLimits"}
 TAG = E("FAKE_QBT_TAG", "")
@@ -112,6 +118,14 @@ class H(BaseHTTPRequestHandler):
                           "downloaded": int(a["downloaded"]), "seeding_time": 0, "ratio": 0, "total_wasted": 0,
                           "upspeed": 0, "dlspeed": 0, "state": "stalledUP"})
             return self.reply("")
+        if u.path == "/fake/away":
+            n = dict(urllib.parse.parse_qsl(u.query)).get("seconds")
+            AWAY["seconds"] = None if n is None else float(n)
+            return self.reply("")
+        if AWAY["seconds"] is not None:
+            time.sleep(AWAY["seconds"])
+            self.close_connection = True
+            return None
         if PREFIX:
             if not u.path.startswith(PREFIX + "/"):
                 return self.deny(404, "Not Found")
@@ -200,8 +214,8 @@ class H(BaseHTTPRequestHandler):
             return self.reply({"rid": 1, "peers": peers})
         if p in ("torrents/trackers",):
             t = next((t for t in ts if t["hash"] == q.get("hash")), None)
-            return self.reply([{"url": t["tracker"], "status": 2, "msg": "", "num_seeds": t["num_complete"],
-                                "num_leeches": t["num_incomplete"]}] if t else [])
+            return self.reply([{"url": t["tracker"], "status": int(E("FAKE_QBT_TRACKER_STATUS", "2")), "msg": "",
+                                "num_seeds": t["num_complete"], "num_leeches": t["num_incomplete"]}] if t else [])
         if p == "torrents/properties":
             return self.reply({"save_path": "/srv/torrents", "comment": "", "piece_size": 4194304})
         if p == "log/peers":
@@ -211,4 +225,10 @@ class H(BaseHTTPRequestHandler):
     do_POST = do_GET
 
 
-ThreadingHTTPServer(("127.0.0.1", PORT), H).serve_forever()
+class Server(ThreadingHTTPServer):
+    def server_bind(self):   # without Python's lookup of the computer's name, which can take a minute on macOS
+        socketserver.TCPServer.server_bind(self)
+        self.server_name, self.server_port = self.server_address[:2]
+
+
+Server(("127.0.0.1", PORT), H).serve_forever()

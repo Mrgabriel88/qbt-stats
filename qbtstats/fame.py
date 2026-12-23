@@ -6,7 +6,19 @@ import time
 
 from . import database, details, queries
 
-FAME_UNITS = {"day": "%Y-%m-%d", "week": "%Y-W%W", "month": "%Y-%m"}
+# A record's day, week or month, in local time. A week goes by its Monday: week numbers start again at New Year, which
+# would split the week around it in two.
+FAME_UNITS = {"day": "strftime('%Y-%m-%d', hour, 'unixepoch', 'localtime')",
+              "week": "date(hour, 'unixepoch', 'localtime', 'weekday 0', '-6 days')",   # to its Sunday, then back
+              "month": "strftime('%Y-%m', hour, 'unixepoch', 'localtime')"}
+
+
+def current_unit(unit, now):
+    """The running day, week or month, as FAME_UNITS writes it."""
+    d = datetime.date.fromtimestamp(now)
+    if unit == "week":
+        d -= datetime.timedelta(days=d.weekday())
+    return d.isoformat()[:7 if unit == "month" else 10]
 
 
 def fame_period(p):
@@ -24,14 +36,12 @@ def hall_of_fame(q):
     """Top 100 days (or weeks / months) for each record, plus where the current one stands; the top torrents,
     countries and providers; and a recap. All for a period: all time, a year or a month."""
     unit = q.get("unit") if q.get("unit") in FAME_UNITS else "day"
-    fmt = FAME_UNITS[unit]
     period, p0, p1 = fame_period(q.get("period"))
     fsql, fargs = queries.torrent_filter(q)
     con = database.db()
     meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
     now = int(time.time())
-    cur = time.strftime(fmt, time.localtime(now))
-    k = f"strftime('{fmt}', hour, 'unixepoch', 'localtime')"
+    cur, k = current_unit(unit, now), FAME_UNITS[unit]
     W = "hour >= ? AND hour < ?"   # every query: inside the period
     P = [p0, p1]
 
@@ -159,7 +169,7 @@ def records(con, fsql="", fargs=()):
     hr = con.execute(f"SELECT hour, SUM(up) v FROM torrent_hour WHERE 1{fsql} GROUP BY hour ORDER BY v DESC LIMIT 1",
                      list(fargs)).fetchone()
     out["best_hour"] = dict(hr) if hr else None
-    wk = con.execute(f"SELECT strftime('%Y-%W', hour, 'unixepoch', 'localtime') w, MIN(hour) first, SUM(up) v "
+    wk = con.execute(f"SELECT {FAME_UNITS['week']} w, MIN(hour) first, SUM(up) v "
                      f"FROM torrent_hour WHERE 1{fsql} GROUP BY w ORDER BY v DESC LIMIT 1", list(fargs)).fetchone()
     out["best_week"] = dict(wk) if wk else None
     sp = con.execute("SELECT hour, up_max, up_max_at FROM speed_hour ORDER BY up_max DESC LIMIT 1").fetchone()

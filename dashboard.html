@@ -1993,6 +1993,9 @@ function renderGoals(ts) {
       table(["Name", "Category", "Ratio", "Goal", "Progress", "Still to upload"], todo.map(t => [N(t), esc(t.cat || "–"), RT(t.ratio), [goalOf(t).toFixed(1), goalOf(t)], prog(t),
         B(Math.max(0, goalOf(t) * t.size - (t.up_all || 0)))]), { limit: 10, sel: H(todo) }) : "");
 }
+// goals as limits: an instance that's away gets them later, by itself
+const laterText = names => names && names.length
+  ? ` ${names.join(", ")} can't be changed right now and will follow later.` : "";
 $("#goal-edit").onclick = () => {
   const f = $("#goal-form"), g = data.goals || { default: 0, cats: {} };
   if (!f.hidden) { f.hidden = true; return; }
@@ -2007,7 +2010,11 @@ $("#goal-edit").onclick = () => {
   $("#goal-save").onclick = async () => {
     const goals = { default: 0, cats: {} };
     $$("#goal-form input").forEach(i => { const v = parseFloat(i.value); if (i.dataset.cat === "") goals.default = v || 0; else if (v > 0) goals.cats[i.dataset.cat] = v; });
-    try { const r = await post("/api/library", { goals }); data.goals = r.goals; f.hidden = true; renderGoals(torrents()); toast("Goals saved."); }
+    try {
+      const r = await post("/api/library", { goals });
+      data.goals = r.goals; f.hidden = true; renderGoals(torrents());
+      toast("Goals saved." + laterText(r.later));
+    }
     catch (e) { toast("Not saved: " + e.message, null, true); }
   };
 };
@@ -2553,7 +2560,8 @@ function drawTorrent(j) {
   const host = (data && data.torrents.find(x => x.hash === t.hash) || {}).tracker;
   const peers = (j.peers || []).sort((a, b) => b.up_speed - a.up_speed), anyDl = peers.some(p => p.dl_speed > 0);
   const ships = EMOJI && peers.length > 0;   // emoji mode: the peers as Ships at sea instead of the table
-  const TS = { 0: "Disabled", 1: "Not contacted", 2: "Working", 3: "Updating", 4: "Not working" };
+  const TS = { 0: "Disabled", 1: "Not contacted", 2: "Working", 3: "Updating", 4: "Not working",
+    5: "Tracker error", 6: "Unreachable" };   // 5 and 6 since qBittorrent 5.2
   $("#dr-body").innerHTML = `
     <div class="kicker">Torrent</div><h1>${typeEmoji({ ...t, cat: t.category ?? "" })}${esc(t.name)}${cake(t)}</h1>
     <div style="margin-top:6px"><span class="badge" style="margin-left:0">${esc(STATE_NAMES[state] || state || "?")}</span>${t.category ? `<a class="badge" href="#" data-filter="cat:${esc(t.category)}">${esc(t.category)}</a>` : ""}${tags.map(x => `<a class="badge" href="#" data-filter="tag:${esc(x)}">${esc(x)}</a>`).join("")}${host ? `<a class="badge" href="#" data-filter="tracker:${esc(host)}">${esc(host)}</a>` : ""}${EMOJI ? `<a class="badge" href="#" data-emoji="${esc(t.hash)}" title="Choose this torrent's emoji">Emoji…</a>` : ""}</div>
@@ -2595,7 +2603,7 @@ function drawTorrent(j) {
   if (ships) $("#dr-ships").innerHTML = shipsHtml(peers);
   const trs = j.trackers || [];
   $("#dr-tr").innerHTML = trs.length ? table(["Tracker", "Status", "Seeds", "Leechers", "Message"],
-    trs.map(x => [[esc(x.host), x.host], [x.status === 4 ? `<span style="color:var(--danger)">${TS[x.status]}</span>` : TS[x.status] || "?", x.status], [x.seeds >= 0 ? num(x.seeds) : "–", x.seeds], [x.leeches >= 0 ? num(x.leeches) : "–", x.leeches],
+    trs.map(x => [[esc(x.host), x.host], [x.status >= 4 ? `<span style="color:var(--danger)">${TS[x.status]}</span>` : TS[x.status] || "?", x.status], [x.seeds >= 0 ? num(x.seeds) : "–", x.seeds], [x.leeches >= 0 ? num(x.leeches) : "–", x.leeches],
       [`<span class="sub" style="white-space:normal">${esc(x.msg)}</span>`, x.msg]]), { limit: 8 }) : `<div class="empty">No trackers (DHT/PEX only).</div>`;
 }
 // "· #3 of 135 countries": where this country or provider stands in the period
@@ -2824,6 +2832,7 @@ async function goalLimitsDialog(on, box) {
     <p class="sub">${on ? "Each torrent gets its goal as its share limit, also new ones later. Torrents with a limit of their own keep it."
       : "The torrents this switch gave a limit go back to qBittorrent's global limit."}</p>
     ${on ? atLimits : ""}
+    ${r.away && r.away.length ? `<div class="warnbox">${esc(laterText(r.away).trim())}</div>` : ""}
     ${rows.length ? `<ul>${rows.slice(0, 12).map(c => `<li>${esc(c.name)} <span class="sub">${c.inst ? esc(c.inst) + ": " : ""}` +
       `${limitText(c.from)} → ${limitText(c.to)}</span></li>`).join("")}` +
       `${rows.length > 12 ? `<li class="sub">and ${num(rows.length - 12)} more</li>` : ""}</ul>` : `<p>No torrent changes now.</p>`}
@@ -2831,7 +2840,8 @@ async function goalLimitsDialog(on, box) {
     `<button class="btn primary">${on ? "Turn on" : "Turn off"}${rows.length ? ` (${plural(rows.length, "torrent")})` : ""}</button></div></form>`,
     async () => {
       try { const x = await post("/api/library", { goal_limits: on }); data.goal_limits = box.checked = x.goal_limits; renderGoals(torrents());
-        toast(on ? "qBittorrent's limits now follow your goals." : "The limits are back to qBittorrent's."); }
+        toast((on ? "qBittorrent's limits now follow your goals." : "The limits are back to qBittorrent's.") +
+          laterText(x.later)); }
       catch (e) { box.checked = !on; toast("Not saved: " + e.message, null, true); }
     });
   // closed without turning it on or off (Cancel, Esc): the box shows the switch as it is

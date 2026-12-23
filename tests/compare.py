@@ -24,6 +24,10 @@ VOLATILE = {"now", "qbt_started", "update", "last_ok", "qbt_error", "can_act", "
             "start", "by_instance", "inst"}
 # Answers 0.6.0 adds (until 0.6.0 is the last release): new may have them, old needn't.
 ADDED = {"emoji", "goal_limits", "heatmap_all"}
+# Answers that were wrong in 0.6.0 (tests/regressions.py checks them; until 0.6.0 isn't the last release):
+#   best_week split the week at New Year; seed ("24 h") covered whole days, so it can only have become less;
+#   charts could miss today just after midnight, so new may have one more slot at the end.
+FIXED = {"best_week"}
 PATHS = ["/api/stats?period=day", "/api/stats?period=week", "/api/stats?period=month", "/api/stats?period=all",
          "/api/stats?period=month&f=cat:Linux", "/api/fame", "/api/fame?p=all",
          "/api/speed?span=86400", "/api/speed?span=2592000", "/api/speed?span=31536000",
@@ -53,31 +57,42 @@ def strip(x):
     return x
 
 
-def diff(a, b, path=""):
+def diff_release(a, b, path=""):
+    """What differs between the last release (a) and this version (b), apart from what was fixed on purpose."""
+    return diff(a, b, path, release=True)
+
+
+def diff(a, b, path="", release=False):
     if type(a) is not type(b):
         return f"{path}: {type(a).__name__} vs {type(b).__name__}"
     if isinstance(a, dict):
         for k in sorted(set(a) | set(b)):
             if k not in a and k in ADDED:
                 continue
+            if release and k in FIXED:
+                continue
+            if release and k == "seed" and k in a and k in b and b[k] <= a[k]:
+                continue
             if k == "heatmap" and b.get("heatmap_all"):
                 continue   # under a week, new shows all recorded time (as period=all, which is compared)
             if k not in a or k not in b:
                 return f"{path}.{k}: only in {'new' if k in b else 'old'}"
-            d = diff(a[k], b[k], f"{path}.{k}")
+            d = diff(a[k], b[k], f"{path}.{k}", release)
             if d:
                 return d
         return None
     if isinstance(a, list):
+        if release and path.endswith(("series", "timeline")) and len(b) == len(a) + 1:
+            b = b[:-1]
         if len(a) != len(b):
             return f"{path}: {len(a)} vs {len(b)} items"
         for i, (x, y) in enumerate(zip(a, b)):
-            d = diff(x, y, f"{path}[{i}]")
+            d = diff(x, y, f"{path}[{i}]", release)
             if d:
                 return d
         return None
-    if ".uptime" in path and isinstance(a, (int, float)) and abs(a - b) <= 2:
-        return None   # the current hour's seconds, counted a moment apart by the two copies
+    if (".uptime" in path or path.endswith(".seed")) and isinstance(a, (int, float)) and abs(a - b) <= 2:
+        return None   # seconds of a period that ends now, asked for a moment apart
     if isinstance(a, float):
         return None if abs(a - b) <= 1e-6 * max(abs(a), abs(b), 1) else f"{path}: {a} vs {b}"
     return None if a == b else f"{path}: {a!r} vs {b!r}"
@@ -111,7 +126,7 @@ both = App(18142, dirs["all"], **slow)
 for p in PATHS:
     sep = "&" if "?" in p else "?"
     try:
-        d = diff(strip(old.get(p)), strip(new.get(p)))
+        d = diff_release(strip(old.get(p)), strip(new.get(p)))
         check(f"one instance = {tag}: {p}", d is None, d)
     except Exception as e:
         check(f"one instance = {tag}: {p}", False, e)

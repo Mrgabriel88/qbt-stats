@@ -5,8 +5,8 @@ import os
 import re
 import threading
 
-from .config import DATA_DIR, log, notify, RUNNING
-from . import database, instances, view
+from .config import DATA_DIR, INST_STATE, log, notify, RUNNING
+from . import instances, view
 
 # library.json, one for every instance:
 # {"goals": {"default": 2.0, "cats": {"Linux": 5}}, "trackers": ["seedpool.org", ...] or null,
@@ -85,7 +85,8 @@ def _library_change(body):
         if goals["default"] < 0 or any(v < 0 or v > 1000 for v in [goals["default"], *goals["cats"].values()]):
             raise ValueError("A ratio goal should be between 0 (none) and 1000.")
         lib["goals"] = goals
-        con = database.db()   # torrents already past their new goal aren't announced again
+        # torrents already past their new goal aren't announced again: every instance's, as goals_watch looks at all
+        con = view.view_db(view.resolve_view(None))
         lib["reached"] = [h for h, cat, ratio in con.execute("SELECT hash, category, ratio FROM torrents")
                           if goal_of(lib, cat) and (ratio or 0) >= goal_of(lib, cat)]
         con.close()
@@ -96,12 +97,30 @@ def _library_change(body):
         lib["trackers"] = None if t is None else sorted({x.strip()[:200] for x in t if x.strip()})
     if "goal_limits" in body:
         lib["goal_limits"] = bool(body["goal_limits"])
+    write_library(lib)   # before asking any qBittorrent: one that's offline doesn't stop goals from being saved
+    later = []
     if "goal_limits" in body or ("goals" in body and lib["goal_limits"]):
-        for iid in list(RUNNING):   # at once, not only at the next collection
-            if view.client(iid):
-                apply_goal_limits(view.client(iid), iid, lib)
-    write_library(lib)
-    return {"goals": lib["goals"], "trackers": lib["trackers"], "goal_limits": lib["goal_limits"]}
+        later = _limits_now(lib)
+        write_library(lib)
+    return {"goals": lib["goals"], "trackers": lib["trackers"], "goal_limits": lib["goal_limits"], "later": later}
+
+
+def _limits_now(lib):
+    """Bring every recording instance's limits in line at once, not only at its next collection. -> the names of
+    those that can't be changed now; goal_limits_watch does them as soon as they answer."""
+    later = []
+    for iid, qbt in [(i, view.client(i)) for i in list(RUNNING)]:
+        if qbt is None:
+            continue
+        try:
+            if INST_STATE.get(iid, {}).get("error"):   # don't let the page wait for one known to be away
+                raise ConnectionError("not reachable at the last check")
+            apply_goal_limits(qbt, iid, lib)
+        except Exception as e:
+            name = instances.instance(iid)["name"]
+            log(f"ratio goals as limits: {name} follows later:", e)
+            later.append(name)
+    return later
 
 
 # ---------------------------------------------------------------- share limits
@@ -119,10 +138,11 @@ def share_global(qbt):
             "action": SHARE_ACTIONS.get(p.get("max_ratio_act"), "stop")}
 
 
-def set_share_limits(qbt, hashes, ratio):
+def set_share_limits(qbt, hashes, ratio, done=lambda hashes: None):
     """Set the ratio limit of these torrents. The call also sets the seeding time limits, what happens at a limit
     (required since qBittorrent 5.2) and how the limits combine (since 5.3), so each torrent keeps its own:
-    torrents are sent in groups that share them. Older versions ignore the parameters they don't know."""
+    torrents are sent in groups that share them. Older versions ignore the parameters they don't know.
+    done: called with each group that was set, so what was done is known if a later one fails."""
     if not hashes:
         return
     groups = {}
@@ -134,6 +154,7 @@ def set_share_limits(qbt, hashes, ratio):
         qbt.post("torrents/setShareLimits", hashes="|".join(hs), ratioLimit=f"{ratio:g}",
                  seedingTimeLimit=seed, inactiveSeedingTimeLimit=idle,
                  shareLimitAction=action, shareLimitsMode=mode)
+        done(hs)
 
 
 def goal_limit_changes(torrents, lib, iid, on):
@@ -159,34 +180,52 @@ def goal_limit_changes(torrents, lib, iid, on):
     return out
 
 
-def apply_goal_limits(qbt, iid, lib):
-    """Bring one instance's ratio limits in line with the switch and the goals; notes what it set in lib."""
-    changes = goal_limit_changes(qbt.get("torrents/info"), lib, iid, lib["goal_limits"])
-    for new in {c[4] for c in changes}:
-        set_share_limits(qbt, [c[0] for c in changes if c[4] == new], new)
+def apply_goal_limits(qbt, iid, lib, torrents=None):
+    """Bring one instance's ratio limits in line with the switch and the goals. Notes in lib what it set, also when
+    it fails halfway: a limit that isn't noted would count as set by hand from then on."""
+    if torrents is None:
+        torrents = qbt.get("torrents/info")
+    changes = goal_limit_changes(torrents, lib, iid, lib["goal_limits"])
     applied = lib["limit_applied"].setdefault(iid, {})
-    for h, _, _, _, new in changes:
-        if new == -2:
-            applied.pop(h, None)
-        else:
-            applied[h] = new
+    for new in {c[4] for c in changes}:
+        def note(hashes, new=new):
+            for h in hashes:
+                if new == -2:
+                    applied.pop(h, None)
+                else:
+                    applied[h] = new
+        set_share_limits(qbt, [c[0] for c in changes if c[4] == new], new, note)
+    if not lib["goal_limits"]:
+        applied.clear()   # all given back; what's left was changed by hand or is gone
     if changes:
         log("ratio goals as limits:", len(changes), "torrent(s) changed")
     return changes
 
 
 def goal_limits_watch(qbt, iid):
-    """With the switch on: new torrents, and goals changed, get their limit at the next collection."""
+    """With the switch on: new torrents, and goals changed, get their limit at the next collection. Also gives the
+    limits back if the switch was turned off while this instance was away."""
+    lib = read_library()
+    if not (lib["goal_limits"] or lib["limit_applied"].get(iid)):
+        return
+    torrents = qbt.get("torrents/info")   # before taking the lock: the other instances don't wait for this one
     with LIBRARY_LOCK:
         lib = read_library()
-        if lib["goal_limits"] and apply_goal_limits(qbt, iid, lib):
-            write_library(lib)
+        before = dict(lib["limit_applied"].get(iid, {}))
+        try:
+            apply_goal_limits(qbt, iid, lib, torrents)
+        finally:
+            if lib["limit_applied"].get(iid, {}) != before:
+                write_library(lib)
 
 
 def share_preview(q):
     """For the page: qBittorrent's global limit, and with goals=1 or 0 which torrents the switch would change.
     The global limit is that of the instance with ?hash=, or of the first instance shown. The switch is for
-    every instance, so its changes are listed for each recording one (with its name when there are several)."""
+    every instance, so its changes are listed for each recording one (with its name when there are several);
+    "away" names those that can't be asked now, and follow later."""
+    if q.get("goals") in ("0", "1"):
+        return _switch_preview(q["goals"] == "1")
     rec = [i for i in RUNNING if view.client(i)]
     if q.get("hash"):
         qbt = view.torrent_client(q["hash"].lower())
@@ -195,18 +234,30 @@ def share_preview(q):
         qbt = view.client(shown[0]) if shown else None
     if qbt is None:
         raise ValueError("This instance isn't recording, so its limits can't be read.")
-    out = {"global": share_global(qbt)}
-    if q.get("goals") in ("0", "1"):
-        lib, many = read_library(), len(rec) > 1
-        out["changes"], out["globals"] = [], []
-        for iid in rec:
-            c = view.client(iid)
-            name = instances.instance(iid)["name"] if many else ""
-            out["globals"].append({**share_global(c), "inst": name})
-            out["changes"] += [{"hash": h, "name": n, "cat": cat, "from": a, "to": b, "inst": name}
-                               for h, n, cat, a, b in goal_limit_changes(c.get("torrents/info"), lib, iid,
-                                                                         q["goals"] == "1")]
-    return out
+    return {"global": share_global(qbt)}
+
+
+def _switch_preview(on):
+    lib, rec = read_library(), [i for i in RUNNING if view.client(i)]
+    out = {"changes": [], "globals": [], "away": []}
+    for iid in rec:
+        c, name = view.client(iid), instances.instance(iid)["name"]
+        inst = name if len(rec) > 1 else ""
+        try:
+            if len(rec) > 1 and INST_STATE.get(iid, {}).get("error"):
+                raise ConnectionError("not reachable at the last check")
+            limits, changes = share_global(c), goal_limit_changes(c.get("torrents/info"), lib, iid, on)
+        except OSError:
+            if len(rec) == 1:
+                raise
+            out["away"].append(name)
+            continue
+        out["globals"].append({**limits, "inst": inst})
+        out["changes"] += [{"hash": h, "name": n, "cat": cat, "from": a, "to": b, "inst": inst}
+                           for h, n, cat, a, b in changes]
+    if not out["globals"]:
+        raise ConnectionError("none of the instances answers")
+    return {"global": out["globals"][0], **out}
 
 
 # ---------------------------------------------------------------- emoji
