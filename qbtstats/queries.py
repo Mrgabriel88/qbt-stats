@@ -64,6 +64,16 @@ def qbt_started():
     return None
 
 
+def time_steps(start, end, step):
+    """start, start + step … and always end itself: the last day or hour has just begun when it's between two steps."""
+    t = start
+    while t < end:
+        yield t
+        t += step
+    if start <= end:
+        yield end
+
+
 class Range:
     """The time window a request asks for: a named period or from/to (unix seconds)."""
 
@@ -92,13 +102,23 @@ class Range:
     def labels(self, fmt=None, hourly=None):
         fmt = fmt or self.fmt
         hourly = self.hourly if hourly is None else hourly
-        out, t = [], self.shown
-        while t <= self.end:
+        out = []
+        for t in time_steps(self.shown, self.end, 3600 if hourly else 3 * 3600):
             b = time.strftime(fmt, time.localtime(t))
             if not out or out[-1] != b:
                 out.append(b)
-            t += 3600 if hourly else 3 * 3600
         return out
+
+    def seed_sum(self, since):
+        """SQL for the seeding time in the range. It's recorded per day, so of the first and last day, the part inside
+        the range counts, as if the torrent had seeded evenly while recording: "24 h" isn't yesterday and today."""
+        def share(day):
+            a, b = max(day, since), min(day + 86400, self.now)
+            return max(0, min(b, self.end) - max(a, self.start)) / (b - a) if b > a else 1
+
+        last = self.end - self.end % 86400
+        return (f"CAST(ROUND(SUM(seed * CASE day WHEN {self.d0} THEN {share(self.d0):.6f} "
+                f"WHEN {last} THEN {share(last):.6f} ELSE 1 END)) AS INTEGER)")
 
 
 def torrent_filter(q):
@@ -205,7 +225,7 @@ def stats(q):
         "SELECT hash, SUM(up) up, SUM(down) down, SUM(wasted) wasted FROM torrent_hour WHERE hour >= ? AND hour <= ? "
         "GROUP BY hash", H)}
     seed = {x["hash"]: x["seed"] for x in con.execute(
-        "SELECT hash, SUM(seed) seed FROM seed_day WHERE day >= ? AND day <= ? GROUP BY hash", (r.d0, r.end))}
+        f"SELECT hash, {r.seed_sum(since)} seed FROM seed_day WHERE day >= ? AND day <= ? GROUP BY hash", (r.d0, r.end))}
     out["torrents"] = []
     for t in con.execute("SELECT * FROM torrents"):
         p = per.get(t["hash"])
@@ -310,8 +330,8 @@ def stats(q):
         f"SELECT strftime('{ufmt}', hour, 'unixepoch', 'localtime') b, SUM(connected) c, SUM(firewalled) f, "
         "SUM(disconnected) d, SUM(stopped) s FROM uptime_hour WHERE hour >= ? AND hour <= ? GROUP BY b",
         (w0 - w0 % 3600, r.end))}
-    timeline, t = [], w0 - (w0 % 3600 if uh else 0)
-    while t <= r.end:
+    timeline = []
+    for t in time_steps(w0 - (w0 % 3600 if uh else 0), r.end, 3600 if uh else 3 * 3600):
         b = time.strftime(ufmt, time.localtime(t))
         if not timeline or timeline[-1]["b"] != b:
             x = got.get(b)
@@ -326,7 +346,6 @@ def stats(q):
             vals = {k: (x[k[0]] or 0) if x else 0 for k in ("connected", "firewalled", "disconnected", "stopped")}
             vals["off"] = max(0, span - sum(vals.values()))
             timeline.append({"b": b, **vals})
-        t += 3600 if uh else 3 * 3600
     tot = {k: sum(x[k] for x in timeline) for k in ("connected", "firewalled", "disconnected", "stopped", "off")}
     out["uptime"] = {"totals": tot, "timeline": timeline, "hourly": uh, "since": up_since}
 

@@ -238,7 +238,7 @@ The installer checks the port first. If another program uses it, choose another 
 
 By default, phones, tablets and other computers on your home network can **read** the dashboard. They open it at `http://<computer-name>.local:8899` or `http://<computer-ip>:8899`.
 
-The computer's name also works without an ending and with the endings home routers use: `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (e.g. `http://mac-studio.lan:8899`). For any other name, such as one from a reverse proxy, add it under ⚙︎ → *Other names*, or with `QBT_STATS_HOSTS=qbt.example.home,nas`.
+The computer's name also works without an ending and with the endings home routers use: `.lan`, `.home`, `.home.arpa`, `.internal` and `.localdomain` (e.g. `http://mac-studio.lan:8899`). For any other name, such as one from a reverse proxy, add it under ⚙︎ → *Other names*, or with `QBT_STATS_HOSTS=qbt.example.home,nas`. A name you add works with any port, so also behind a proxy on port 80 or 443. qbt-stats then sees the proxy's address instead of the visitor's, so everyone who reaches the proxy counts as a device at home: don't open it to the internet without a login in the proxy.
 
 They can't pause, limit or remove torrents, or change settings. Those controls are hidden and the server refuses them.
 

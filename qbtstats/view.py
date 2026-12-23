@@ -42,6 +42,20 @@ def resolve_view(sel):
     return iid
 
 
+def _disk_sql(ids):
+    """Free space of every instance's disk per hour. One without a reading for an hour (away, or not yet asked)
+    counts with its last one, or the sum would drop by its whole disk. A removed one stops at its last reading."""
+    def last(iid, col):
+        until = "" if instances.instance(iid)["active"] else f" AND h.hour <= (SELECT MAX(hour) FROM i{iid}.disk_hour)"
+        return f"(SELECT {col} FROM i{iid}.disk_hour WHERE hour <= h.hour{until} ORDER BY hour DESC LIMIT 1)"
+
+    hours = " UNION ".join(f"SELECT hour FROM i{iid}.disk_hour" for iid in ids)
+    add = lambda col: " + ".join(f"COALESCE({last(iid, col)}, 0)" for iid in ids)
+    paths = " || ".join(f"COALESCE(' + ' || {last(iid, 'path')}, '')" for iid in ids)
+    return (f"SELECT h.hour AS hour, {add('free')} AS free, {add('total')} AS total, SUBSTR({paths}, 4) AS path "
+            f"FROM ({hours}) h")
+
+
 def view_db(sel):
     if sel != "all":
         con = sqlite3.connect(DATA_DIR / instances.instance(sel)["db"], timeout=30)
@@ -73,7 +87,7 @@ def view_db(sel):
         elif t == "uptime_hour":   # instance-hours: each instance's time counts
             sql = ("SELECT hour, " + ", ".join(f"SUM({x}) AS {x}" for x in want if x != "hour") + f" FROM {u} GROUP BY hour")
         elif t == "disk_hour":
-            sql = f"SELECT hour, SUM(free) AS free, SUM(total) AS total, group_concat(path, ' + ') AS path FROM {u} GROUP BY hour"
+            sql = _disk_sql(per)
         elif t == "tracker_now":
             sql = ("SELECT host, SUM(torrents) AS torrents, SUM(working) AS working, SUM(failing) AS failing, "
                    f"MAX(msg) AS msg, SUM(seeds) AS seeds, SUM(leeches) AS leeches, MAX(ts) AS ts FROM {u} GROUP BY host")

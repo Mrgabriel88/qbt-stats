@@ -158,6 +158,7 @@ class Collector:
         self.blk_id = -1
         self.next_trackers = 0
         self.next_disk = 0
+        self.lock = threading.Lock()   # held while collecting; each instance has its own, so a slow one delays no other
         self.save_path = None
         self.torrent_hosts = {}  # hash -> tracker host (for the tracker poll)
         self.problem = None      # (kind, since): "down" = qBittorrent unreachable, "firewalled"
@@ -223,6 +224,8 @@ class Collector:
         database.meta_set(con, "blocked_ts", new_ts)
 
     # -- trackers ------------------------------------------------------------
+    TRACKER_FAILING = {4, 5, 6}   # not working; since qBittorrent 5.2 also: the tracker's own error, unreachable
+
     def collect_trackers(self, torrents, now):
         hour = now - now % 3600
         counts, latest = {}, {}
@@ -246,7 +249,7 @@ class Collector:
                     l["working"] += 1
                     l["seeds"] += max(0, tr.get("num_seeds", 0))
                     l["leeches"] += max(0, tr.get("num_leeches", 0))
-                elif st == 4:
+                elif st in self.TRACKER_FAILING:
                     c[1] += 1
                     l["failing"] += 1
                     if tr.get("msg"):
@@ -603,7 +606,9 @@ class Collector:
                 continue
             ok = False
             try:
-                with updates.COLLECT_LOCK:
+                with self.lock:
+                    if updates.PAUSED.is_set() or self.stop.is_set():   # meanwhile: an update takes over, or removed
+                        continue
                     self.tick()
                 self.state.update(error=None, last_ok=int(time.time()))
                 ok = True

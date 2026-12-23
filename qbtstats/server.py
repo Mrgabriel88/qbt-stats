@@ -52,6 +52,10 @@ def lan_host_ok(host):
     with a home ending such as .local or .lan), or a name from QBT_STATS_HOSTS. Other domain names are refused, so a
     website can't point its own name at this server (DNS rebinding)."""
     name, _, port = host.rpartition(":")
+    if not port.isdigit():   # no port: browsers leave out 80 and 443
+        name, port = host, ""
+    if name.strip("[]").lower().rstrip(".") in EXTRA_HOSTS:
+        return True   # with any port: a reverse proxy has its own, usually 80 or 443
     if port not in (str(PORT), str(PUBLIC_PORT)):
         return False
     name = name.strip("[]").lower().rstrip(".")
@@ -95,6 +99,12 @@ class Handler(BaseHTTPRequestHandler):
             return False
         host = self.headers.get("Host", "")
         return host in ALLOWED_HOSTS or lan_host_ok(host)
+
+    def handle(self):
+        try:
+            super().handle()
+        except ConnectionError:   # the browser closed the tab or left the page before the answer was sent
+            self.close_connection = True
 
     def do_GET(self):
         if not self.host_ok():
@@ -148,8 +158,16 @@ class Handler(BaseHTTPRequestHandler):
             view.VIEW.sel = view.resolve_view(q.get("i"))   # the instance the page shows, or All
             routes = {"/api/stats": lambda: queries.stats(q),
                       "/api/torrent": lambda: details.torrent_detail(q),
-                      "/api/country": lambda: details.country_detail(q), "/api/isp": lambda: details.isp_detail(q),
-                      "/api/live": lambda: details.live(), "/api/speed": lambda: queries.speed_history(q), "/api/series": lambda: queries.chart_series(q), "/api/ispinfo": lambda: details.isp_info(q), "/api/dimsearch": lambda: queries.dim_search(q), "/api/update": lambda: updates.check_release(60 if q.get("force") else 3600), "/api/update/status": updates.update_status, "/api/fame": lambda: fame.hall_of_fame(q),
+                      "/api/country": lambda: details.country_detail(q),
+                      "/api/isp": lambda: details.isp_detail(q),
+                      "/api/ispinfo": lambda: details.isp_info(q),
+                      "/api/dimsearch": lambda: queries.dim_search(q),
+                      "/api/live": lambda: details.live(),
+                      "/api/speed": lambda: queries.speed_history(q),
+                      "/api/series": lambda: queries.chart_series(q),
+                      "/api/fame": lambda: fame.hall_of_fame(q),
+                      "/api/update": lambda: updates.check_release(60 if q.get("force") else 3600),
+                      "/api/update/status": updates.update_status,
                       "/api/version": lambda: {"version": __version__},
                       # qBittorrent's global ratio limit; with goals=1 or 0 what the goals switch would change
                       "/api/share-limits": lambda: library.share_preview(q)}

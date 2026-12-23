@@ -20,7 +20,8 @@ def torrent_detail(q):
     h = q.get("hash", "")
     con = database.db()
     meta = {x["key"]: x["value"] for x in con.execute("SELECT * FROM meta")}
-    r = queries.Range(q, int(meta.get("since", time.time())))
+    since = int(meta.get("since", time.time()))
+    r = queries.Range(q, since)
     t = con.execute("SELECT * FROM torrents WHERE hash = ?", (h,)).fetchone()
     if not t:
         con.close()
@@ -28,7 +29,7 @@ def torrent_detail(q):
     out = {"torrent": dict(t), "detail_since": int(meta.get("detail_since", r.now)), "hourly": r.hourly,
            "start": r.start, "end": r.end}
     out["series"] = queries.bucketed(con, r, "SUM(up) up, SUM(down) down", "torrent_hour", " AND hash = ?", [h])
-    out["seed"] = con.execute("SELECT SUM(seed) FROM seed_day WHERE hash = ? AND day >= ? AND day <= ?",
+    out["seed"] = con.execute(f"SELECT {r.seed_sum(since)} FROM seed_day WHERE hash = ? AND day >= ? AND day <= ?",
                               (h, r.d0, r.end)).fetchone()[0] or 0
     for dim in database.TD_DIMS:
         out[dim] = _labelled(con, con.execute(

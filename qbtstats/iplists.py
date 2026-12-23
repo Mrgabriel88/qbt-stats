@@ -96,10 +96,11 @@ class IPInfo:
         c.commit()
         c.close()
         gz.unlink()
-        if self.con:
-            self.con.close()
-            self.con = None
-        os.replace(new, self.asn_db)
+        with self.lock:   # not while another collector looks something up
+            if self.con:
+                self.con.close()
+                self.con = None
+            os.replace(new, self.asn_db)
 
     def _asn_outdated(self):
         if not self.asn_db.exists() or time.time() - self.asn_db.stat().st_mtime > REFRESH_EVERY:
@@ -142,8 +143,9 @@ class IPInfo:
 
     def lookup(self, ip):
         """-> (asn key, ISP name, kind, country code of the network)"""
-        if ip in self.cache:
-            return self.cache[ip]
+        known = self.cache.get(ip)
+        if known:
+            return known
         asn, name, cc = "?", "Unknown", "??"
         try:
             with self.lock:
@@ -176,5 +178,5 @@ class IPInfo:
             kind = "home" if asn != "?" else "?"
         if len(self.cache) > 50000:
             self.cache.clear()
-        self.cache[ip] = (asn, name, kind, cc or "??")
-        return self.cache[ip]
+        found = self.cache[ip] = (asn, name, kind, cc or "??")
+        return found

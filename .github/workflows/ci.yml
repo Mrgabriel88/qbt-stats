@@ -59,6 +59,8 @@ jobs:
         run: python tests/backoff.py
       - name: qBittorrent 5.1, 5.2 and 5.3
         run: python tests/versions.py
+      - name: Fixed bugs stay fixed
+        run: python tests/regressions.py
       - name: Several instances
         run: python tests/instances.py
       - name: Ten instances

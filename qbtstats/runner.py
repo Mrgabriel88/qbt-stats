@@ -46,7 +46,7 @@ def stop_instance(iid):
     """Stop recording an instance: its threads finish what they're doing, and the last samples are saved."""
     col, sampler, stop, _ = RUNNING.pop(iid)
     stop.set()
-    with updates.COLLECT_LOCK:   # a collection in progress finishes first
+    with col.lock:   # a collection in progress finishes first
         try:
             con = col.db()
             with con:
