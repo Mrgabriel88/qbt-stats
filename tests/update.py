@@ -202,8 +202,9 @@ def run_case(name, port, ref, cur, beta, rels, latest, expect, do_install, broke
     try:
         app = App(port, data, code=app_dir / "qbt_stats.py", QBT_STATS_BETA="1" if beta else "0",
                   QBT_STATS_UPDATE_CHECK="1")
-        u = app.get("/api/update?force=1")
-        offered = u["latest"]["version"] if u.get("newer") else None
+        # versions up to 0.6.1 answer "nothing new" while their own check at the start is still running
+        u = wait_for(lambda: (a := app.get("/api/update?force=1")) and (a["latest"] or a["error"]) and a, 15) or {}
+        offered = u["latest"]["version"] if u.get("newer") else None if u else "no answer"
         label = f"{name}: {cur} ({'betas on' if beta else 'betas off'}, code {ref})"
         if not check(f"{label} is offered {expect}", offered == expect, (offered, u.get("error"))):
             return

@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- **Several instances on one disk**: *All* counts its free space once, also in the chart and the forecast. Before, two instances on the same disk showed twice the free space. qbt-stats notices by itself that the disk is the same, because both always have the same free space, also with Docker or a NAS.
+- **Used disk space in *All*** could be a negative percentage when only some of the disks say how big they are. Now it's left out then.
+- **Several tabs or devices at once**: when many requests came at the same moment, some were refused.
+- ***Check for updates* right after a start** could say there was no new version, because qbt-stats' own check was still running.
+
 ## 0.6.1
 
 Bug fixes, above all for qBittorrent 5.2 and newer: share limits work there again, and a wrong password no longer gets the computer blocked. There are also links and more notes on the ISP cards.

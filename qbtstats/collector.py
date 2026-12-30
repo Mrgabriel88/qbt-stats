@@ -533,7 +533,8 @@ class Collector:
         self.listed_at = now
 
         if now >= self.next_disk:
-            self.next_disk = now + DISK_EVERY
+            # all instances at the same time, so a disk they share shows the same free space in each (view.py)
+            self.next_disk = now - now % DISK_EVERY + DISK_EVERY
             try:
                 self.collect_disk(now)
             except Exception as e:
