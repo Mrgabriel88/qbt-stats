@@ -131,6 +131,7 @@ def backup_before_upgrade():
 class Server(ThreadingHTTPServer):
     """The web server, without Python's lookup of the computer's full network name at the start: nothing uses the
     name, and the lookup can take over a minute (macOS, when the network's DNS doesn't answer)."""
+    request_queue_size = 64   # Python's 5 are too few when several tabs load at once: the others were refused
 
     def server_bind(self):
         socketserver.TCPServer.server_bind(self)

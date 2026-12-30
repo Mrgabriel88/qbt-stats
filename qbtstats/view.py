@@ -42,18 +42,63 @@ def resolve_view(sel):
     return iid
 
 
-def _disk_sql(ids):
-    """Free space of every instance's disk per hour. One without a reading for an hour (away, or not yet asked)
-    counts with its last one, or the sum would drop by its whole disk. A removed one stops at its last reading."""
+_SHARED = {}   # the last answer of _shared_disks: {what it's from: pairs}
+
+
+def _shared_disks(con, ids):
+    """Which instances save to the same disk: [(instance, its folder, other instance, its folder)].
+
+    Often only qBittorrent can say how much is free (Docker, a NAS, a seedbox), and never on which disk. But
+    a shared disk has the same free space in both, hour after hour. So: two folders are on the same disk if their
+    readings agree in most of the last 48 hours that have both. The two are read up to a minute apart, so a
+    download may come between them: they agree within 1 GB, or 0.1% on a big disk. Different sizes: never."""
+    newest = lambda iid: con.execute(f"SELECT MAX(hour) FROM i{iid}.disk_hour").fetchone()[0]
+    key = tuple((iid, newest(iid)) for iid in ids)   # looked at again when there's a new hour or instance
+    pairs = _SHARED.get(key)
+    if pairs is not None:
+        return pairs
+    pairs = []
+    for n, a in enumerate(ids):
+        for b in ids[n + 1:]:
+            both = f"FROM i{a}.disk_hour a JOIN i{b}.disk_hour b ON b.hour = a.hour"
+            for pa, pb in con.execute(f"SELECT DISTINCT a.path, b.path {both}").fetchall():
+                rows = con.execute(f"SELECT a.free, b.free, a.total, b.total {both} WHERE a.path = ? AND b.path = ? "
+                                   "ORDER BY a.hour DESC LIMIT 48", (pa, pb)).fetchall()
+                agree = sum(abs(fa - fb) <= max(10**9, min(fa, fb) / 1000) and (ta == tb or not ta or not tb)
+                            for fa, fb, ta, tb in rows)
+                if agree * 2 > len(rows):
+                    pairs.append((a, pa, b, pb))
+    _SHARED.clear()
+    _SHARED[key] = pairs
+    return pairs
+
+
+def _disk_sql(con, ids):
+    """Free space of all disks per hour, a disk shared by several instances once (its newest reading). An instance
+    without a reading for an hour (away, or not yet asked) counts with its last one, or the sum would drop by its
+    whole disk. A removed one stops at its last reading. The size is 0 (unknown) unless every disk's is known."""
     def last(iid, col):
         until = "" if instances.instance(iid)["active"] else f" AND h.hour <= (SELECT MAX(hour) FROM i{iid}.disk_hour)"
         return f"(SELECT {col} FROM i{iid}.disk_hour WHERE hour <= h.hour{until} ORDER BY hour DESC LIMIT 1)"
 
+    text = lambda x: "'" + str(x).replace("'", "''") + "'"
+    skip = {iid: [] for iid in ids}   # instance -> when another one already counts its disk
+    for a, pa, b, pb in _shared_disks(con, ids):
+        same = f"{last(a, 'path')} = {text(pa)} AND {last(b, 'path')} = {text(pb)}"
+        skip[a].append(f"({same} AND {last(b, 'hour')} > {last(a, 'hour')})")
+        skip[b].append(f"({same} AND {last(a, 'hour')} >= {last(b, 'hour')})")
+
+    def counted(iid, col):
+        """This instance's last value, or NULL if another one counts its disk."""
+        return f"CASE WHEN {' OR '.join(skip[iid])} THEN NULL ELSE {last(iid, col)} END" if skip[iid] else last(iid, col)
+
     hours = " UNION ".join(f"SELECT hour FROM i{iid}.disk_hour" for iid in ids)
-    add = lambda col: " + ".join(f"COALESCE({last(iid, col)}, 0)" for iid in ids)
-    paths = " || ".join(f"COALESCE(' + ' || {last(iid, 'path')}, '')" for iid in ids)
-    return (f"SELECT h.hour AS hour, {add('free')} AS free, {add('total')} AS total, SUBSTR({paths}, 4) AS path "
-            f"FROM ({hours}) h")
+    free = " + ".join(f"COALESCE({counted(iid, 'free')}, 0)" for iid in ids)
+    total = " + ".join(f"COALESCE({counted(iid, 'total')}, 0)" for iid in ids)
+    unknown = " OR ".join(f"COALESCE({counted(iid, 'total')}, 1) = 0" for iid in ids)
+    paths = " || ".join(f"COALESCE(' + ' || {counted(iid, 'path')}, '')" for iid in ids)
+    return (f"SELECT h.hour AS hour, {free} AS free, CASE WHEN {unknown} THEN 0 ELSE {total} END AS total, "
+            f"SUBSTR({paths}, 4) AS path FROM ({hours}) h")
 
 
 def view_db(sel):
@@ -87,7 +132,7 @@ def view_db(sel):
         elif t == "uptime_hour":   # instance-hours: each instance's time counts
             sql = ("SELECT hour, " + ", ".join(f"SUM({x}) AS {x}" for x in want if x != "hour") + f" FROM {u} GROUP BY hour")
         elif t == "disk_hour":
-            sql = _disk_sql(per)
+            sql = _disk_sql(con, sorted(per))
         elif t == "tracker_now":
             sql = ("SELECT host, SUM(torrents) AS torrents, SUM(working) AS working, SUM(failing) AS failing, "
                    f"MAX(msg) AS msg, SUM(seeds) AS seeds, SUM(leeches) AS leeches, MAX(ts) AS ts FROM {u} GROUP BY host")

@@ -13,6 +13,7 @@ For testing several instances and seedbox logins, environment variables change h
     FAKE_QBT_VERSION=5.1.4     answer like this version (default 5.2.3). 5.2 answers a wrong login with 401 and needs
                                shareLimitAction in torrents/setShareLimits; 5.3 needs shareLimitsMode too
 
+    FAKE_QBT_SAVE_PATH=/tmp    the download folder it reports, for the free disk space (default /srv/torrents)
     FAKE_QBT_TRACKER_STATUS=6  what every tracker's status is (default 2, working; 5.2 added 5 error, 6 unreachable)
 
 For tests: GET /fake/logins counts the logins, /fake/actions lists the changes asked for, and
@@ -45,7 +46,7 @@ TAG = E("FAKE_QBT_TAG", "")
 LOGINS = {"ok": 0, "failed": 0}   # counted for tests: GET /fake/logins
 START = time.time()
 # preferences the dashboard may change (IP filter, banned IPs); kept in memory only
-PREFS = {"save_path": "/srv/torrents", "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
+PREFS = {"save_path": E("FAKE_QBT_SAVE_PATH", "/srv/torrents"), "up_limit": 0, "dl_limit": 0, "ip_filter_enabled": False,
          "ip_filter_path": "", "banned_IPs": "", "max_ratio_enabled": True, "max_ratio": 2, "max_ratio_act": 0}
 # share limits per torrent (ratio, seeding time, inactive seeding time): -2 = like the global limit;
 # then what happens at a limit (5.2) and how the limits combine (5.3)
