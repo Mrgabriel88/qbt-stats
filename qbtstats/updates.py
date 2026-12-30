@@ -28,6 +28,7 @@ from . import runner, settings, signature
 RELEASES_API = "https://api.github.com/repos/Mrgabriel88/qbt-stats/releases/latest"
 RELEASES_LIST_API = "https://api.github.com/repos/Mrgabriel88/qbt-stats/releases?per_page=20"
 RELEASE = {"at": 0, "info": None, "error": None, "beta": None}
+RELEASE_LOCK = threading.Lock()
 
 
 def version_tuple(v):
@@ -84,18 +85,20 @@ def install_kind():
 def check_release(max_age):
     """The newest release, fetched again when the last answer is older than `max_age` seconds."""
     beta = betas_wanted()
-    if time.time() - RELEASE["at"] > max_age or RELEASE["beta"] != beta:
-        RELEASE["at"], RELEASE["beta"] = time.time(), beta
-        try:
-            req = urllib.request.Request(RELEASES_LIST_API if beta else RELEASES_API,
-                                         headers={"User-Agent": f"qbt-stats/{__version__}",
-                                                  "Accept": "application/vnd.github+json"})
-            with urllib.request.urlopen(req, timeout=10) as r:
-                j = json.loads(r.read())
-            RELEASE["info"] = pick_release(j, beta)
-            RELEASE["error"] = None
-        except Exception as e:
-            RELEASE["error"] = "GitHub couldn't be reached" if isinstance(e, (OSError, urllib.error.URLError)) else str(e)
+    with RELEASE_LOCK:   # asked while a check is running (there's one at the start): wait for its answer
+        if time.time() - RELEASE["at"] > max_age or RELEASE["beta"] != beta:
+            RELEASE["at"], RELEASE["beta"] = time.time(), beta
+            try:
+                req = urllib.request.Request(RELEASES_LIST_API if beta else RELEASES_API,
+                                             headers={"User-Agent": f"qbt-stats/{__version__}",
+                                                      "Accept": "application/vnd.github+json"})
+                with urllib.request.urlopen(req, timeout=10) as r:
+                    j = json.loads(r.read())
+                RELEASE["info"] = pick_release(j, beta)
+                RELEASE["error"] = None
+            except Exception as e:
+                away = isinstance(e, (OSError, urllib.error.URLError))
+                RELEASE["error"] = "GitHub couldn't be reached" if away else str(e)
     info = RELEASE["info"]
     return {"current": __version__, "kind": install_kind(), "checked": int(RELEASE["at"]) or None, "beta": beta,
             "error": RELEASE["error"], "latest": info,
